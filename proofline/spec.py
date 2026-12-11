@@ -13,8 +13,10 @@ PROMPTS = Path(__file__).parent / "prompts"
 
 def prompt(name: str, **kw) -> str:
     text = (PROMPTS / f"{name}.md").read_text(encoding="utf-8")
+    kw.setdefault("example_path", "path/to/file.ext")
     if "edit_format" not in kw:
-        kw["edit_format"] = (PROMPTS / "edit_format.md").read_text(encoding="utf-8")
+        fmt = (PROMPTS / "edit_format.md").read_text(encoding="utf-8")
+        kw["edit_format"] = Template(fmt).safe_substitute(example_path=kw["example_path"])
     return Template(text).safe_substitute(**{k: ("" if v is None else str(v)) for k, v in kw.items()})
 
 

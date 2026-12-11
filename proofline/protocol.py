@@ -15,6 +15,8 @@ def strip_think(text: str) -> str:
     t = THINK.sub("", text or "")
     if "</think>" in t:
         t = t.split("</think>")[-1]
+    elif re.search(r"<think>", t, re.I):  # reasoning never closed (ran out of tokens): nothing usable after it
+        t = re.split(r"<think>", t, flags=re.I)[0]
     return t.strip()
 
 
@@ -289,11 +291,17 @@ def safe_rel(path: str | None) -> str | None:
     return p
 
 
-def apply_edits(root, edits: list[Edit], forbid=None) -> tuple[list[str], list[str]]:
-    """Apply edits under root. forbid(path) -> reason|None. Returns (applied paths, error messages)."""
+PLACEHOLDERS = {"path/to/file.ext", "path/to/file", "path/to/file.py", "file.ext", "filename.ext"}
+
+
+def apply_edits(root, edits: list[Edit], forbid=None, default_path: str | None = None) -> tuple[list[str], list[str]]:
+    """Apply edits under root. forbid(path) -> reason|None. Returns (applied paths, error messages).
+    default_path: the one file this step targets; used when a weak model copies the format's placeholder path."""
     root = Path(root)
     applied, errors = [], []
     for e in edits:
+        if default_path and (not e.path or e.path.strip("`*") in PLACEHOLDERS):
+            e.path = default_path
         p = safe_rel(e.path)
         if not p:
             errors.append(f"edit block without a valid relative file path (got {e.path!r}); put the path on the line before <<<<<<< SEARCH")

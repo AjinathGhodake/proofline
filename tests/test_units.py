@@ -201,3 +201,28 @@ def test_torn_line_tolerated(tmp_path):
     ev.emit("b")
     res = verify_chain(tmp_path / "events.jsonl")
     assert res["ok"] and res["n"] == 2 and res["torn_lines"] == 1
+
+
+def test_unclosed_think_is_empty():
+    assert strip_think("<think>endless reasoning that ran out of tokens") == ""
+
+
+def test_placeholder_path_mapped(tmp_path):
+    (tmp_path / "lib.py").write_text("x = 1\n")
+    edits = parse_edits("path/to/file.ext\n<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE\n")
+    applied, errs = apply_edits(tmp_path, edits, default_path="lib.py")
+    assert applied == ["lib.py"] and (tmp_path / "lib.py").read_text() == "x = 2\n"
+
+
+def test_acceptance_test_goes_to_a_new_file(tmp_path):
+    from types import SimpleNamespace
+    from proofline.worker import guess_test_file
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_library.py").write_text("")
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.test.ts").write_text("")
+    ctx = SimpleNamespace(root=tmp_path, tc={"framework": "pytest"})
+    t = {"id": "T03", "test_file": "tests/test_library.py", "files": ["library.py"], "new_files": []}
+    assert guess_test_file(ctx, t, ["library.py"]) == "tests/test_library_t03.py"
+    t2 = {"id": "T04", "test_file": "src/a.test.ts", "files": [], "new_files": []}
+    assert guess_test_file(ctx, t2, []) == "src/a.t04.test.ts"

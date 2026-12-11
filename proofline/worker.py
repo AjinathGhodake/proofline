@@ -60,8 +60,21 @@ def localize(ctx, t: dict, kws: list[str]) -> list[str]:
 
 
 def guess_test_file(ctx, t: dict, sel: list[str]) -> str:
-    if t.get("test_file") and (is_test_path(t["test_file"]) or (Path(ctx.root) / t["test_file"]).exists()):
-        return t["test_file"]
+    planned = t.get("test_file") or ""
+    if planned and is_test_path(planned) and not (Path(ctx.root) / planned).exists():
+        return planned  # a new test file the planner named
+    # Never append the acceptance test to an existing file: weak models rewrite or break the old tests there.
+    if planned and (Path(ctx.root) / planned).exists():
+        pp = Path(planned)
+        stem, suf = pp.stem, pp.suffix
+        for marker in (".test", ".spec"):
+            if stem.endswith(marker):
+                return str(pp.with_name(f"{stem[: -len(marker)]}.{t['id'].lower()}{marker}{suf}"))
+        if stem.endswith("Test"):
+            return str(pp.with_name(f"{stem[:-4]}{t['id']}Test{suf}"))
+        if stem.endswith("_test"):
+            return str(pp.with_name(f"{stem[:-5]}_{t['id'].lower()}_test{suf}"))
+        return str(pp.with_name(f"{stem}_{t['id'].lower()}{suf}"))
     src = (sel or t["files"] or t["new_files"] or ["app"])[0]
     p = Path(src)
     fw = ctx.tc.get("framework")
@@ -120,7 +133,7 @@ def write_test(ctx, t: dict, sel: list[str], kws, deadline: float, base: str):
     for i in range(2):
         _check_time(deadline)
         ctx.beat(f"{t['id']} test-first {i + 1}")
-        user = prompt("test", task=t["title"], steps=t["steps"], req_id=req["id"], req_text=req["text"],
+        user = prompt("test", example_path=tf, task=t["title"], steps=t["steps"], req_id=req["id"], req_text=req["text"],
                       acceptance="\n".join(f"- {a}" for a in req["acceptance"]), framework=ctx.tc.get("framework"),
                       test_file=tf, test_file_state=state, example=_example_test(ctx, tf),
                       sources=_sources(ctx, sel, kws, t["new_files"]), feedback=feedback)
@@ -136,7 +149,7 @@ def write_test(ctx, t: dict, sel: list[str], kws, deadline: float, base: str):
                 return gates.forbidden_reason(p)
             return "only the test file may be written in this step"
         existed = {e.path for e in edits if e.path and (Path(ctx.root) / e.path).exists()}
-        applied, errs = apply_edits(ctx.root, edits, forbid)
+        applied, errs = apply_edits(ctx.root, edits, forbid, default_path=tf)
         if not applied:
             ctx.llm.note_outcome(False)
             feedback = "\nPREVIOUS ATTEMPT FAILED:\n" + "\n".join(errs) + "\n"
@@ -268,7 +281,8 @@ def _run(ctx, t, base, kws, deadline) -> str:
         req = _reqs_for(ctx, t)[0]
         test_txt = "\n".join(f"### {p}\n```\n{c[:5000]}\n```" for p, c in (snapshot or {}).items()) or "(no new test; keep the existing test suite passing)"
         ctx.beat(f"{t['id']} edit {attempt}")
-        user = prompt("edit", task=t["title"], steps=t["steps"], req_id=req["id"], req_text=req["text"],
+        target = (sel or t["new_files"] or ["path/to/file.ext"])[0]
+        user = prompt("edit", example_path=target, task=t["title"], steps=t["steps"], req_id=req["id"], req_text=req["text"],
                       acceptance="\n".join(f"- {a}" for a in req["acceptance"]), test=test_txt,
                       test_output=trim_output((test_res or {}).get("output", "(not run)"), 3500),
                       feedback=feedback, sources=_sources(ctx, sel, kws, t["new_files"]), mode_hint=mode_hint)
@@ -300,7 +314,8 @@ def _run(ctx, t, base, kws, deadline) -> str:
             if is_test_path(p) and not free_tests and p not in allow_tests:
                 return "do not edit test files in this step"
             return None
-        applied, errs = apply_edits(ctx.root, edits, forbid)
+        only = sel + [f for f in t["new_files"] if f not in sel]
+        applied, errs = apply_edits(ctx.root, edits, forbid, default_path=only[0] if len(only) == 1 else None)
         ctx.llm.note_outcome(bool(applied))
         if errs and not applied:
             feedback = "\nPREVIOUS ATTEMPT FAILED:\n" + "\n".join(errs) + "\n"

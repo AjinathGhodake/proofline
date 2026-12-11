@@ -139,6 +139,9 @@ def cmd_probe(a):
             t0 = time.time()
             rep = llm.chat("plan", [{"role": "user", "content": 'Reply with ONLY this JSON: {"ok": true, "n": 3}'}], max_tokens=300)
             row["latency_s"] = round(time.time() - t0, 1)
+            row["emits_reasoning"] = llm.last_had_reasoning
+            if row["emits_reasoning"]:
+                row["hint"] = "reasoning model: set no_think: true (Qwen3) or extra_body to disable thinking, and raise max_tokens"
             try:
                 row["json"] = extract_json(rep.text).get("n") == 3
             except Exception:

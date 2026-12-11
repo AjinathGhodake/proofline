@@ -121,6 +121,7 @@ class LLM:
         self.lock = threading.Lock()
         self.recent: list[tuple[float, bool]] = []
         self.n = len(list(self.tdir.glob("*.json")))
+        self.last_had_reasoning = False
         self.beat = None  # set by the orchestrator: heartbeat callback during long calls
 
     # -- routing
@@ -244,6 +245,8 @@ class LLM:
         host = urlparse(url).hostname
         if host not in self.allow:
             raise EgressBlocked(f"host {host} is not in the endpoint allowlist")
+        if ep.get("no_think") and messages and messages[-1]["role"] == "user":  # Qwen3 soft switch
+            messages = messages[:-1] + [{**messages[-1], "content": messages[-1]["content"] + "\n/no_think"}]
         body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
         if ep.get("stream", True):
             body["stream"] = True
@@ -276,6 +279,7 @@ class LLM:
                     kw = {"context": self.ctx} if url.startswith("https") else {}
                     with urllib.request.urlopen(req, timeout=float(self.m["timeout_s"]), **kw) as resp:
                         raw_text, usage = self._read(resp, ep, t0)
+                self.last_had_reasoning = "<think>" in raw_text.lower()
                 text = strip_think(raw_text)
                 if not text.strip():
                     raise LLMError("empty content (the model may have spent max_tokens on reasoning)")
