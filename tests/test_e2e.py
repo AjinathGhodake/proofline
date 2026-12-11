@@ -70,6 +70,9 @@ def serve(state):
             prompt = req["messages"][-1]["content"]
             if len(req["messages"]) > 2:  # a validator retry: repeat the original request's answer
                 prompt = req["messages"][1]["content"]
+            if state.get("hang_edits") and "Change the existing code" in prompt and state.get("sub_edits", 0) >= 1:
+                import time as _t
+                _t.sleep(state["hang_edits"])  # a stuck shared endpoint
             text = reply_for(prompt, state)
             body = json.dumps({"choices": [{"message": {"content": text}}],
                                "usage": {"prompt_tokens": len(prompt) // 4, "completion_tokens": len(text) // 4}}).encode()

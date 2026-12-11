@@ -105,7 +105,7 @@ def load(path) -> dict:
     else:
         r["run_dir"] = str((base / os.path.expanduser(r["run_dir"])).resolve())
     if cfg["cr"].get("inbox"):
-        cfg["cr"]["inbox"] = str(Path(os.path.expanduser(cfg["cr"]["inbox"])).resolve())
+        cfg["cr"]["inbox"] = str((base / os.path.expanduser(cfg["cr"]["inbox"])).resolve())
     m = cfg["models"]
     names = {e["name"] for e in m["endpoints"]}
     if not names:
