@@ -22,13 +22,26 @@ def _dur(a, b):
     return f"{s // 60}m {s % 60:02d}s"
 
 
-def build(ctx_like, final: dict | None = None) -> dict:
+def _jsonl(path: Path) -> list[dict]:
+    out = []
+    if not path.exists():
+        return out
+    for l in path.read_text(encoding="utf-8", errors="replace").splitlines():
+        try:
+            if l.strip():
+                out.append(json.loads(l))
+        except json.JSONDecodeError:
+            continue
+    return out
+
+
+def build(ctx_like, final: dict | None = None, events_path: Path | None = None) -> dict:
     st = ctx_like.state
     rd = Path(ctx_like.run_dir)
-    events = [json.loads(l) for l in (rd / "events.jsonl").read_text(encoding="utf-8").splitlines() if l.strip()]
-    chain = verify_chain(rd / "events.jsonl")
-    calls = [json.loads(l) for l in (rd / "llm_calls.jsonl").read_text(encoding="utf-8").splitlines()] \
-        if (rd / "llm_calls.jsonl").exists() else []
+    ep = events_path or rd / "events.jsonl"
+    events = _jsonl(ep)
+    chain = verify_chain(ep)
+    calls = _jsonl(rd / "llm_calls.jsonl")
     usage = {"calls": len(calls), "ok": sum(1 for c in calls if c.get("ok")), "failed": sum(1 for c in calls if not c.get("ok")),
              "cached": sum(1 for c in calls if c.get("cached")),
              "prompt_tokens": sum(c.get("prompt_tokens", 0) for c in calls),
@@ -42,7 +55,7 @@ def build(ctx_like, final: dict | None = None) -> dict:
         bm["avg_latency_s"] = round(bm["latency"] / bm["ok"], 1) if bm["ok"] else None
         del bm["latency"]
     tasks = st.get("tasks", [])
-    live = [t for t in tasks if t["status"] not in ("superseded",)]
+    live = [t for t in tasks if t["status"] not in ("superseded", "stale")]
     done = [t for t in live if t["status"] in ("passed", "already-satisfied")]
     crs = st.get("crs", [])
     base = st.get("baseline") or {}
@@ -239,7 +252,10 @@ prev = "0" * 64; n = 0
 for i, line in enumerate(open("factory-run/events.jsonl", encoding="utf-8"), 1):
     if not line.strip():
         continue
-    rec = json.loads(line); h = rec.pop("hash")
+    try:
+        rec = json.loads(line); h = rec.pop("hash")
+    except (ValueError, KeyError):
+        continue
     body = json.dumps(rec, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     if rec["prev"] != prev or hashlib.sha256((prev + body).encode()).hexdigest() != h:
         print(f"CHAIN BROKEN at line {i}"); sys.exit(1)
@@ -263,13 +279,14 @@ sh -c "$TEST_CMD"
 def write_pack(ctx_like, final: dict | None = None) -> dict:
     """Write everything into run_dir/pack and copy to <repo>/factory-run/. Returns the report dict."""
     rd = Path(ctx_like.run_dir)
-    r = build(ctx_like, final)
+    out = Path(ctx_like.root) / "factory-run"
+    out.mkdir(exist_ok=True)
+    shutil.copy2(rd / "events.jsonl", out / "events.jsonl")  # snapshot first, so report and chain agree
+    r = build(ctx_like, final, out / "events.jsonl")
     write_json(rd / "report.json", r)
     (rd / "RUN_REPORT.md").write_text(render_md(r), encoding="utf-8")
     (rd / "RUN_REPORT.html").write_text(render_html(r), encoding="utf-8")
-    out = Path(ctx_like.root) / "factory-run"
-    out.mkdir(exist_ok=True)
-    names = ["events.jsonl", "llm_calls.jsonl", "report.json", "RUN_REPORT.md", "RUN_REPORT.html", "baseline.json"]
+    names = ["llm_calls.jsonl", "report.json", "RUN_REPORT.md", "RUN_REPORT.html", "baseline.json"]
     for n in names:
         if (rd / n).exists():
             shutil.copy2(rd / n, out / n)

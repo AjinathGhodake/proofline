@@ -16,6 +16,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 
 from .protocol import strip_think
+from .util import atomic_write
 
 
 class LLMError(Exception):
@@ -120,6 +121,7 @@ class LLM:
         self.lock = threading.Lock()
         self.recent: list[tuple[float, bool]] = []
         self.n = len(list(self.tdir.glob("*.json")))
+        self.beat = None  # set by the orchestrator: heartbeat callback during long calls
 
     # -- routing
     def models_for(self, role: str) -> list[str]:
@@ -145,33 +147,95 @@ class LLM:
              temperature: float | None = None, tag: str = "") -> Reply:
         mt = int(max_tokens or self.m["max_tokens"])
         messages = fit(messages, int(self.m["context_tokens"] * 0.8) - mt)
+        temp = self.m["temperature"] if temperature is None else temperature
         last = None
-        for ref in self.models_for(role):
-            b = self.breaker.get(ref)
-            if b and b[1] > time.time():
-                continue
-            try:
-                r = self._call(ref, messages, mt, self.m["temperature"] if temperature is None else temperature, tag)
-                self.breaker[ref] = [0, 0]
-                return r
-            except (EgressBlocked, DeadlineHit):
-                raise
-            except LLMError as e:
-                last = e
-                b = self.breaker.setdefault(ref, [0, 0])
-                b[0] += 1
-                if b[0] >= 3:
-                    b[1] = time.time() + 60
-                    b[0] = 0
-                    if self.ev:
-                        self.ev.emit("llm.breaker_open", model=ref, error=str(e)[:200])
+        for _round in range(3):
+            tried = False
+            for ref in self.models_for(role):
+                b = self.breaker.get(ref)
+                if b and b[1] > time.time():
+                    continue
+                tried = True
+                try:
+                    r = self._call(ref, messages, mt, temp, tag)
+                    self.breaker[ref] = [0, 0]
+                    return r
+                except (EgressBlocked, DeadlineHit):
+                    raise
+                except LLMError as e:
+                    last = e
+                    b = self.breaker.setdefault(ref, [0, 0])
+                    b[0] += 1
+                    if b[0] >= 3:
+                        b[1] = time.time() + 60
+                        b[0] = 0
+                        if self.ev:
+                            self.ev.emit("llm.breaker_open", model=ref, error=str(e)[:200])
+            if tried:
+                break
+            # every model's breaker is open: wait for the first to close instead of failing instantly
+            wake = min(b[1] for b in self.breaker.values() if b[1])
+            wait = max(1.0, wake - time.time())
+            if self.deadline and time.time() + wait > self.deadline:
+                raise DeadlineHit("run deadline reached while all models were unavailable")
+            if self.ev:
+                self.ev.emit("llm.waiting_for_models", seconds=round(wait))
+            self._beat(f"waiting {wait:.0f}s for models")
+            time.sleep(wait)
         raise LLMError(f"all models failed for role {role}: {last}")
+
+    def _beat(self, note: str):
+        if self.beat:
+            try:
+                self.beat(note)
+            except Exception:
+                pass
 
     def _log(self, **rec):
         rec["ts"] = round(time.time(), 3)
         with self.lock:
             with open(self.log_path, "a", encoding="utf-8") as f:
-                f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+                f.write(json.dumps(rec, ensure_ascii=True) + "\n")
+
+    def _read(self, resp, ep, t_start: float) -> tuple[str, dict]:
+        """Read a streamed (SSE) or plain JSON completion. Socket timeout = idle timeout between chunks."""
+        ctype = (resp.headers.get("Content-Type") or "").lower()
+        if "event-stream" not in ctype:
+            data = json.loads(resp.read().decode("utf-8", "replace"))
+            if not isinstance(data, dict) or not data.get("choices"):
+                raise LLMError(f"unexpected response shape: {str(data)[:200]}")
+            msg = data["choices"][0].get("message") or {}
+            return msg.get("content") or "", data.get("usage") or {}
+        parts, usage, last_beat = [], {}, time.time()
+        cap = float(self.m.get("max_call_s") or 900)
+        for raw in resp:
+            line = raw.decode("utf-8", "replace").strip()
+            if not line.startswith("data:"):
+                continue
+            payload = line[5:].strip()
+            if payload == "[DONE]":
+                break
+            try:
+                d = json.loads(payload)
+            except json.JSONDecodeError:
+                continue
+            if not isinstance(d, dict):
+                continue
+            if d.get("usage"):
+                usage = d["usage"]
+            ch = (d.get("choices") or [{}])[0] or {}
+            delta = ch.get("delta") or ch.get("message") or {}
+            if delta.get("content"):
+                parts.append(delta["content"])
+            now = time.time()
+            if now - last_beat > 20:
+                self._beat("streaming model reply")
+                last_beat = now
+            if now - t_start > cap:
+                raise LLMError(f"reply took longer than {cap:.0f}s")
+            if self.deadline and now > self.deadline:
+                raise DeadlineHit("run deadline reached while streaming")
+        return "".join(parts), usage
 
     def _call(self, ref, messages, max_tokens, temperature, tag) -> Reply:
         ep_name, model = ref.split("/", 1)
@@ -181,14 +245,20 @@ class LLM:
         if host not in self.allow:
             raise EgressBlocked(f"host {host} is not in the endpoint allowlist")
         body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
+        if ep.get("stream", True):
+            body["stream"] = True
         body.update(ep.get("extra_body") or {})
         key = hashlib.sha256(json.dumps([url, body], sort_keys=True).encode()).hexdigest()
         cp = self.cache / f"{key}.json"
-        if cp.exists():
-            d = json.loads(cp.read_text())
+        try:
+            cached = json.loads(cp.read_text()) if cp.exists() else None
+        except (OSError, json.JSONDecodeError):
+            cached = None
+        if cached and cached.get("text"):
             self._log(model=ref, tag=tag, ok=True, cached=True, latency=0, prompt_tokens=0, completion_tokens=0)
-            return Reply(d["text"], ref, 0.0, cached=True)
-        headers = {"Content-Type": "application/json", **(ep.get("headers") or {})}
+            return Reply(cached["text"], ref, 0.0, cached=True)
+        headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json",
+                   **(ep.get("headers") or {})}
         api_key = os.environ.get(ep["api_key_env"], "") if ep.get("api_key_env") else ep.get("api_key", "")
         if api_key:
             headers["Authorization"] = "Bearer " + api_key
@@ -197,6 +267,7 @@ class LLM:
         for attempt in range(int(self.m["retries"])):
             if self.deadline and time.time() > self.deadline:
                 raise DeadlineHit("run deadline reached")
+            self._beat(f"model call {tag} attempt {attempt + 1}")
             t0 = time.time()
             wait = min(30.0, 2 ** attempt + random.random())
             try:
@@ -204,25 +275,33 @@ class LLM:
                     req = urllib.request.Request(url, data=data_bytes, headers=headers, method="POST")
                     kw = {"context": self.ctx} if url.startswith("https") else {}
                     with urllib.request.urlopen(req, timeout=float(self.m["timeout_s"]), **kw) as resp:
-                        data = json.loads(resp.read().decode("utf-8", "replace"))
-                msg = data["choices"][0]["message"]
-                text = strip_think(msg.get("content") or "")
+                        raw_text, usage = self._read(resp, ep, t0)
+                text = strip_think(raw_text)
                 if not text.strip():
-                    raise LLMError("empty content (model may have spent max_tokens on reasoning)")
-                usage = data.get("usage") or {}
+                    raise LLMError("empty content (the model may have spent max_tokens on reasoning)")
+                text = text.encode("utf-8", "replace").decode("utf-8")
                 lat = time.time() - t0
                 self.limiter.success()
                 self.note_outcome(True)
-                cp.write_text(json.dumps({"text": text}))
+                atomic_write(cp, json.dumps({"text": text}, ensure_ascii=True))
                 self.n += 1
-                (self.tdir / f"{self.n:04d}-{tag or 'call'}.json").write_text(
-                    json.dumps({"model": ref, "tag": tag, "messages": messages, "reply": text}, ensure_ascii=False, indent=1))
-                pt, ct = int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0)
+                try:
+                    (self.tdir / f"{self.n:04d}-{tag or 'call'}.json").write_text(
+                        json.dumps({"model": ref, "tag": tag, "messages": messages, "reply": text}, ensure_ascii=True, indent=1))
+                except OSError:
+                    pass
+                pt = int(usage.get("prompt_tokens") or 0) or sum(len(m["content"]) for m in messages) // 4
+                ct = int(usage.get("completion_tokens") or 0) or len(text) // 4
                 self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt,
-                          completion_tokens=ct, attempt=attempt + 1)
+                          completion_tokens=ct, attempt=attempt + 1, estimated_tokens=not usage)
                 return Reply(text, ref, lat, pt, ct)
+            except DeadlineHit:
+                raise
             except urllib.error.HTTPError as e:
-                detail = e.read()[:300].decode("utf-8", "replace") if hasattr(e, "read") else ""
+                try:
+                    detail = e.read()[:300].decode("utf-8", "replace")
+                except Exception:
+                    detail = ""
                 err = f"http {e.code}: {detail}"
                 if e.code == 429:
                     self.limiter.throttle()
@@ -236,8 +315,7 @@ class LLM:
                     self._log(model=ref, tag=tag, ok=False, error=err, attempt=attempt + 1)
                     self.note_outcome(False)
                     raise LLMError(err)
-            except (urllib.error.URLError, TimeoutError, ConnectionError, OSError, json.JSONDecodeError,
-                    KeyError, IndexError, LLMError) as e:
+            except Exception as e:  # network, timeouts, IncompleteRead, odd bodies: all retryable
                 err = f"{type(e).__name__}: {e}"
             self.note_outcome(False)
             self._log(model=ref, tag=tag, ok=False, error=str(err)[:300], attempt=attempt + 1, latency=round(time.time() - t0, 2))

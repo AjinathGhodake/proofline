@@ -8,8 +8,8 @@ import shutil
 from pathlib import Path
 
 TEST_PATH = re.compile(
-    r"(^|/)(tests?|__tests__|spec|specs)(/|$)|(^|/)test_[^/]+\.py$|_test\.(py|go)$|\.(test|spec)\.[cm]?[jt]sx?$|"
-    r"(^|/)[^/]*Tests?\.(java|kt|cs)$|(^|/)src/test/")
+    r"(^|/)(tests?|__tests__)(/|$)|(^|/)spec/.+_spec\.rb$|(^|/)test_[^/]+\.py$|_test\.(py|go)$|"
+    r"\.(test|spec)\.[cm]?[jt]sx?$|(^|/)[^/]*Tests?\.(java|kt|cs)$|(^|/)src/test/|(^|/)conftest\.py$")
 
 
 def is_test_path(p: str) -> bool:

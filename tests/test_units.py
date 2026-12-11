@@ -161,3 +161,43 @@ def test_order_respects_deps():
     ts = [{"title": "a", "files": ["x", "y"], "new_files": [], "deps": []},
           {"title": "b", "files": ["z"], "new_files": [], "deps": [1]}]
     assert [t["title"] for t in order_cheapest_first(ts)] == ["a", "b"]
+
+
+# ------------------------------------------------------------------ review fixes
+
+def test_crashed_suite_is_a_regression_even_with_baseline_failures():
+    from proofline.gates import regressions
+    base = {"failing": ["tests/a.py::x"], "parsed": True, "passed": 5, "failed": 1, "errors": 0, "code": 1}
+    crashed = {"failing": [], "parsed": False, "code": 4, "passed": 0, "failed": 0, "errors": 0}
+    assert regressions(base, crashed)
+    same = {"failing": ["tests/a.py::x"], "parsed": True, "code": 1, "passed": 6, "failed": 1, "errors": 0}
+    assert regressions(base, same) == []
+
+
+def test_skip_markers_no_false_positive_on_fit():
+    from proofline.gates import JS_EXT, SKIP_ADDED, SKIP_ADDED_JS
+    assert not SKIP_ADDED.match("+    model.fit(X, y)") and not SKIP_ADDED.match("+def fit(self):")
+    assert SKIP_ADDED_JS.match("+  fit('x', () => {})") and "a.test.ts".endswith(JS_EXT)
+    assert SKIP_ADDED.match("+@pytest.mark.skip")
+
+
+def test_green_ignores_baseline_failures():
+    from proofline.worker import _green
+    r = {"code": 1, "parsed": True, "passed": 3, "failing": ["t.py::old"]}
+    assert _green(r, ["t.py::old"]) and not _green(r, [])
+
+
+def test_crlf_preserved(tmp_path):
+    (tmp_path / "w.py").write_bytes(b"a = 1\r\nb = 2\r\n")
+    applied, errs = apply_edits(tmp_path, parse_edits("w.py\n<<<<<<< SEARCH\nb = 2\n=======\nb = 3\n>>>>>>> REPLACE\n"))
+    assert applied == ["w.py"] and (tmp_path / "w.py").read_bytes() == b"a = 1\r\nb = 3\r\n"
+
+
+def test_torn_line_tolerated(tmp_path):
+    ev = Evidence(tmp_path, quiet=True)
+    ev.emit("a")
+    with open(tmp_path / "events.jsonl", "a") as f:
+        f.write('{"seq": 2, "trunc')
+    ev.emit("b")
+    res = verify_chain(tmp_path / "events.jsonl")
+    assert res["ok"] and res["n"] == 2 and res["torn_lines"] == 1

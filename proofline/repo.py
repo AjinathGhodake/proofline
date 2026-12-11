@@ -63,7 +63,17 @@ class Git:
         self(*args)
         return self.head()
 
+    def is_ancestor(self, a: str, b: str = "HEAD") -> bool:
+        p = subprocess.run(["git", "merge-base", "--is-ancestor", a, b], cwd=self.root, capture_output=True)
+        return p.returncode == 0
+
+    def clear_lock(self):
+        lock = self.root / ".git" / "index.lock"
+        if lock.exists():
+            lock.unlink()
+
     def reset_to(self, sha: str):
+        self.clear_lock()
         self("reset", "-q", "--hard", sha)
         self("clean", "-fdq", "-e", "factory-run")
 

@@ -85,7 +85,7 @@ class Ctx:
         out = []
         for o in self.state.get("tasks", []):
             if o["status"] == "stale" and set(o["req_ids"]) & set(t["req_ids"]):
-                out += o.get("tests_added") or []
+                out += o.get("tests_created") or []
         return out
 
 
@@ -105,6 +105,9 @@ def _start(ctx: Ctx):
     cfg, st = ctx.cfg, ctx.state
     started = time.time()
     ctx.git.ensure_excludes([".venv/", "node_modules/", "__pycache__/", ".pytest_cache/", "factory-run/"])
+    dirty = ctx.git.has_changes()
+    if dirty:  # reverts use reset --hard: commit what was there so nothing of the user's is ever lost
+        ctx.git.commit_all("proofline: snapshot of the working tree before the run")
     st.update(
         phase="baseline", started_at=started, hard_stop=hard_stop_ts(cfg, started), start_sha=ctx.git.head(),
         branch=ctx.git.branch(), config_hash=cfg["_hash"], allowlist=sorted(LLM(cfg, ctx.run_dir).allow),
@@ -113,7 +116,6 @@ def _start(ctx: Ctx):
     )
     st["last_green_sha"] = st["start_sha"]
     st["margins"] = effective_margins(cfg, (st["hard_stop"] - started) / 60)
-    dirty = ctx.git.has_changes()
     brief_path = cfg["run"].get("brief")
     brief = Path(brief_path).read_text(encoding="utf-8") if brief_path and Path(brief_path).exists() else ""
     (ctx.run_dir / "spec" / "brief.md").write_text(brief, encoding="utf-8")
@@ -171,6 +173,7 @@ def phase_baseline(ctx: Ctx, watcher):
     r1 = gates.run_tests(ctx)
     failing, flaky = set(r1.get("failing", [])), set()
     if (r1.get("failed") or r1.get("errors") or r1.get("code")) and not r1.get("timed_out") and r1.get("parsed"):
+        ctx.beat("baseline tests (rerun for flakes)")
         r2 = gates.run_tests(ctx)
         f2 = set(r2.get("failing", []))
         flaky = failing ^ f2
@@ -250,7 +253,9 @@ def phase_plan(ctx: Ctx, watcher):
 def apply_cr(ctx: Ctx, cr: dict):
     st = ctx.state
     rec = {**cr, "id": f"CR{len(st['crs']) + 1}", "noticed_at": time.time(), "status": "applying"}
-    st["crs"].append(rec)
+    with ctx.lock:
+        st["cr_pending"] = [c for c in st.get("cr_pending", []) if c.get("key") != cr.get("key")]
+        st["crs"].append(rec)
     ctx.save()
     ctx.ev.emit("cr.noticed", cr=rec["id"], source=rec["source"], wait_s=round(rec["noticed_at"] - rec["arrived_at"], 1))
     (ctx.run_dir / "spec" / f"{rec['id']}.md").write_text(rec["text"], encoding="utf-8")
@@ -274,7 +279,7 @@ def apply_cr(ctx: Ctx, cr: dict):
         if t["status"] in DONE_STATES:
             t["status"] = "stale"
             stale.append(t["id"])
-            st["stale_tests"] = sorted(set(st["stale_tests"]) | set(t.get("tests_added") or []))
+            st["stale_tests"] = sorted(set(st["stale_tests"]) | set(t.get("tests_created") or []))
         elif t["status"] in ("pending", "blocked"):
             t["status"] = "superseded"
             superseded.append(t["id"])
@@ -299,6 +304,9 @@ def apply_cr(ctx: Ctx, cr: dict):
                  f"Change request text:\n{rec['text'][:1500]}\n")
         new_tasks += _plan(ctx, build_reqs, extra=extra, max_tasks=6)
     new_tasks = _assign_ids(ctx, new_tasks, cr_version=version)
+    for t in new_tasks:  # a CR changes behaviour: old tests that encode it may be updated (not deleted/skipped)
+        if t.get("kind") != "remove":
+            t["allow_test_edits"] = True
     first_pending = next((i for i, t in enumerate(st["tasks"]) if t["status"] == "pending"), len(st["tasks"]))
     st["tasks"][first_pending:first_pending] = new_tasks
     rec.update(status="applied", applied_at=time.time(), version=version, summary=res.get("summary", ""),
@@ -318,7 +326,8 @@ def _cr_progress(ctx: Ctx, green: bool):
         mine = [t for t in ctx.state["tasks"] if t["id"] in c.get("task_ids", [])]
         if not c.get("first_commit_at") and any(t.get("commit") for t in mine):
             c["first_commit_at"] = min(t["finished_at"] for t in mine if t.get("commit"))
-        if green and not c.get("green_at") and mine and all(t["status"] not in ("pending", "running") for t in mine):
+        if green and not c.get("green_at") and mine and all(t["status"] not in ("pending", "running") for t in mine) \
+                and any(t["status"] in DONE_STATES for t in mine):
             c["green_at"] = time.time()
             ctx.ev.emit("cr.green", cr=c["id"], minutes_from_arrival=round((c["green_at"] - c["arrived_at"]) / 60, 1),
                         done=sum(1 for t in mine if t["status"] in DONE_STATES), total=len(mine))
@@ -335,6 +344,9 @@ def checkpoint(ctx: Ctx, verified: bool = False) -> bool:
         ctx.beat("checkpoint suite")
         full = gates.run_tests(ctx)
         reg = gates.regressions(st["baseline"], full, st.get("stale_tests", []))
+        if not reg:
+            st["last_green_tests"] = {k: full.get(k) for k in ("passed", "failed", "errors", "skipped", "code", "parsed",
+                                                               "duration", "cmd", "failing")}
         if reg:
             culprits = [t for t in st["tasks"] if t.get("commit") and t["status"] in DONE_STATES
                         and t.get("finished_at", 0) >= st.get("last_green_at", 0)]
@@ -342,6 +354,7 @@ def checkpoint(ctx: Ctx, verified: bool = False) -> bool:
                 t["status"] = "blocked"
                 t.setdefault("notes", []).append("reverted at checkpoint: the full suite regressed")
             ctx.git.reset_to(st["last_green_sha"])
+            st["passed_since_cp"] = 0
             ctx.ev.emit("checkpoint.reverted", to=st["last_green_sha"], regressions=reg[:10], tasks=[t["id"] for t in culprits])
             ctx.save()
             return False
@@ -370,15 +383,39 @@ def phase_tasks(ctx: Ctx, watcher):
             ctx.git.reset_to(t.get("base") or st["last_green_sha"])
             t["status"] = "pending"
             ctx.ev.emit("task.resumed", task=t["id"])
+    with ctx.lock:  # change requests detected or half-applied before a crash are applied again
+        half = [c for c in st["crs"] if c.get("status") == "applying"]
+        st["crs"] = [c for c in st["crs"] if c.get("status") != "applying"]
+        known = {c.get("key") for c in st.get("cr_pending", [])}
+        st.setdefault("cr_pending", []).extend(
+            {k: c[k] for k in ("key", "source", "ref", "text", "arrived_at", "hash") if k in c}
+            for c in half if c.get("key") not in known)
+        for c in st["cr_pending"]:
+            watcher.q.put(dict(c))
     waiting_logged = False
     while True:
         ctx.beat("tasks loop")
         for cr in watcher.drain():
-            apply_cr(ctx, cr)
+            if cr.get("key") in {c.get("key") for c in st["crs"]}:
+                continue
+            try:
+                apply_cr(ctx, cr)
+            except Exception as e:
+                import traceback
+                ctx.ev.emit("cr.error", error=f"{type(e).__name__}: {e}"[:300], trace=traceback.format_exc()[-1200:])
+                for c in st["crs"]:
+                    if c.get("key") == cr.get("key") and c.get("status") == "applying":
+                        c["status"] = "error"
+                        c["error"] = f"{type(e).__name__}: {e}"[:300]
+                ctx.save()
         if time.time() >= ctx.stop_new_at():
             ctx.ev.emit("phase.stop_new_tasks", at=clock())
             break
-        t = next((x for x in st["tasks"] if x["status"] == "pending"), None)
+        pending = [x for x in st["tasks"] if x["status"] == "pending"]
+        t = next((x for x in pending if x.get("not_before", 0) <= time.time()), None)
+        if t is None and pending:  # only requeued tasks left: wait for their retry time
+            time.sleep(5)
+            continue
         if t is None:
             checkpoint(ctx)
             applied = sum(1 for c in st["crs"] if c.get("status") == "applied")
@@ -405,6 +442,15 @@ def phase_tasks(ctx: Ctx, watcher):
     ctx.save()
 
 
+def mark_reverted(ctx: Ctx, why: str):
+    """After a reset, any 'done' task whose commit is no longer in HEAD is reported as blocked, never as passed."""
+    for t in ctx.state.get("tasks", []):
+        if t["status"] in DONE_STATES and t.get("commit") and not ctx.git.is_ancestor(t["commit"]):
+            t["status"] = "blocked"
+            t.setdefault("notes", []).append(why)
+    ctx.save()
+
+
 def phase_final(ctx: Ctx, watcher):
     st = ctx.state
     ctx.ev.emit("phase.final")
@@ -421,6 +467,7 @@ def phase_final(ctx: Ctx, watcher):
                 ctx.git.commit_all("proofline: final repair round (tests green vs baseline)")
     if reg:
         ctx.git.reset_to(st["last_green_sha"])
+        mark_reverted(ctx, "reverted in the final gate: the full suite regressed")
         ctx.ev.emit("final.reverted", to=st["last_green_sha"], regressions=reg[:10])
         full = gates.run_tests(ctx)
         reg = gates.regressions(st["baseline"], full, st.get("stale_tests", []))
@@ -442,8 +489,12 @@ def phase_report(ctx: Ctx, watcher=None):
                 crs_applied=sum(1 for c in st["crs"] if c.get("status") == "applied"))
     ctx.save()
     r = write_pack(ctx, st.get("final"))
-    ctx.git("add", "-f", "factory-run")
-    ctx.git.commit_all(f"proofline: run report and evidence (verdict {r['verdict']}, {r['tasks_done']}/{r['tasks_total']} tasks)")
+    try:
+        ctx.git.clear_lock()
+        ctx.git("add", "-f", "factory-run")
+        ctx.git.commit_all(f"proofline: run report and evidence (verdict {r['verdict']}, {r['tasks_done']}/{r['tasks_total']} tasks)")
+    except Exception as e:  # the report files still exist on disk even if the commit fails
+        print(f"evidence commit FAILED: {e}", flush=True)
     if ctx.cfg["run"]["push"]:
         ok, err = ctx.git.push(ctx.cfg["run"]["remote"])
         print(f"push: {'ok' if ok else 'FAILED ' + err}", flush=True)
@@ -481,7 +532,11 @@ def run(cfg: dict) -> int:
         st["restarts"] = st.get("restarts", 0) + 1
         ctx.ev.emit("run.resume", phase=st["phase"], restarts=st["restarts"])
         ctx.save()
+    if st.get("restarts", 0) >= 4 and st["phase"] not in ("final", "report", "done"):
+        ctx.ev.emit("run.restart_guard", phase=st["phase"], restarts=st["restarts"])
+        st["phase"] = "final" if st.get("baseline") else "report"
     ctx.llm = LLM(cfg, ctx.run_dir, ctx.ev, deadline=ctx.force_at() - 30)
+    ctx.llm.beat = ctx.beat
     if st.get("restarts", 0) == 0 and st["phase"] == "baseline":
         _probe(ctx)
     if cfg["exec"].get("mode") == "docker" and st.get("toolchain"):
@@ -511,16 +566,33 @@ def finalize(cfg: dict, reason: str) -> int:
         if t["status"] == "running":
             t["status"] = "blocked"
             t.setdefault("notes", []).append("stopped by the deadline")
-    if st.get("last_green_sha"):
-        ctx.git.reset_to(st["last_green_sha"])
+    try:
+        if st.get("last_green_sha"):
+            ctx.git.reset_to(st["last_green_sha"])
+            mark_reverted(ctx, "not verified by a green checkpoint before the deadline; discarded")
+    except Exception as e:
+        ctx.ev.emit("watchdog.reset_error", error=str(e)[:300])
     if not st.get("final"):
-        remaining = st["hard_stop"] - time.time() - 120
-        full = gates.run_tests(ctx, timeout=max(30, min(remaining, float(cfg["exec"]["test_timeout_s"])))) \
-            if st.get("baseline") else {}
-        reg = gates.regressions(st["baseline"], full, st.get("stale_tests", [])) if full else []
-        st["final"] = {"sha": ctx.git.head(), "tag": st.get("last_green_tag"), "regressions": reg,
-                       "tests": {k: full.get(k) for k in ("passed", "failed", "errors", "skipped", "code", "parsed",
-                                                           "duration", "cmd", "failing")} if full else {}}
+        try:
+            head = ctx.git.head()
+            if head == st.get("last_green_sha") and st.get("last_green_tests"):
+                tests, reg = st["last_green_tests"], []
+            elif st.get("baseline"):
+                remaining = st["hard_stop"] - time.time() - 120
+                full = gates.run_tests(ctx, timeout=max(30, min(remaining, float(cfg["exec"]["test_timeout_s"]))))
+                reg = gates.regressions(st["baseline"], full, st.get("stale_tests", []))
+                tests = {k: full.get(k) for k in ("passed", "failed", "errors", "skipped", "code", "parsed",
+                                                  "duration", "cmd", "failing")}
+            else:
+                tests, reg = {}, []
+            st["final"] = {"sha": head, "tag": st.get("last_green_tag"), "regressions": reg, "tests": tests}
+        except Exception as e:
+            ctx.ev.emit("watchdog.final_tests_error", error=str(e)[:300])
     st.setdefault("limitations", []).append(f"finalized by the watchdog ({reason}); unfinished work was discarded back to the last green checkpoint")
-    phase_report(ctx)
+    try:
+        phase_report(ctx)
+    except Exception as e:
+        ctx.ev.emit("watchdog.report_error", error=str(e)[:300])
+        st["phase"] = "done"
+        ctx.save()
     return 0

@@ -25,7 +25,14 @@ def _last_record(f) -> dict | None:
         return None
     f.seek(max(0, size - 65536))
     lines = [l for l in f.read().decode("utf-8", "replace").splitlines() if l.strip()]
-    return json.loads(lines[-1]) if lines else None
+    for l in reversed(lines):  # a kill mid-append can leave one torn line: skip it
+        try:
+            rec = json.loads(l)
+            if isinstance(rec, dict) and "hash" in rec:
+                return rec
+        except json.JSONDecodeError:
+            continue
+    return None
 
 
 class Evidence:
@@ -46,6 +53,10 @@ class Evidence:
                 rec = {"seq": seq, "ts": round(time.time(), 3), "pid": os.getpid(), "kind": kind, "data": data, "prev": prev}
                 rec["hash"] = digest(prev, rec)
                 f.seek(0, os.SEEK_END)
+                if f.tell() > 0:
+                    f.seek(-1, os.SEEK_END)
+                    if f.read(1) != b"\n":  # a torn last line: never glue the next record onto it
+                        f.write(b"\n")
                 f.write((json.dumps(rec, ensure_ascii=False) + "\n").encode("utf-8"))
                 f.flush()
                 os.fsync(f.fileno())
@@ -68,10 +79,15 @@ class Evidence:
 def verify_chain(path) -> dict:
     prev = GENESIS
     n = 0
+    torn = 0
     for i, line in enumerate(Path(path).read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
-        rec = json.loads(line)
+        try:
+            rec = json.loads(line)
+        except json.JSONDecodeError:
+            torn += 1  # torn by a kill mid-write; the next record links to the last good one
+            continue
         h = rec.pop("hash", None)
         if rec.get("prev") != prev:
             return {"ok": False, "n": n, "error": f"line {i}: prev hash does not link"}
@@ -79,4 +95,7 @@ def verify_chain(path) -> dict:
             return {"ok": False, "n": n, "error": f"line {i}: hash mismatch (record edited)"}
         prev = h
         n += 1
-    return {"ok": True, "n": n, "head": prev}
+    out = {"ok": True, "n": n, "head": prev}
+    if torn:
+        out["torn_lines"] = torn
+    return out

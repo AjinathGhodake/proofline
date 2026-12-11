@@ -35,6 +35,7 @@ DEFAULTS = {
         "max_tokens": 4096,
         "context_tokens": 32768,
         "retries": 4,
+        "max_call_s": 900,          # cap on one streamed reply
     },
     "exec": {
         "mode": "host",             # host | docker

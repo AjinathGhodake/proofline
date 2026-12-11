@@ -316,13 +316,18 @@ def apply_edits(root, edits: list[Edit], forbid=None) -> tuple[list[str], list[s
             else:
                 errors.append(f"{p}: file does not exist; use a FILE: block to create it")
             continue
-        content = full.read_text(encoding="utf-8", errors="replace")
-        new = fuzzy_replace(content, e.search, e.text)
+        with open(full, encoding="utf-8", errors="replace", newline="") as fh:
+            content = fh.read()
+        crlf = "\r\n" in content
+        if crlf:
+            content = content.replace("\r\n", "\n")
+        new = fuzzy_replace(content, e.search.replace("\r\n", "\n"), e.text.replace("\r\n", "\n"))
         if new is None:
             first = next((l for l in e.search.splitlines() if l.strip()), "")[:80]
             errors.append(f"{p}: SEARCH block did not match the file (first line: {first!r}). Copy the lines exactly, or rewrite the whole file with a FILE: block")
             continue
-        full.write_text(new, encoding="utf-8")
+        with open(full, "w", encoding="utf-8", newline="") as fh:
+            fh.write(new.replace("\n", "\r\n") if crlf else new)
         if p not in applied:
             applied.append(p)
     return applied, errors

@@ -10,7 +10,9 @@ from .toolchain import is_test_path, parse_results, test_one_cmd
 
 SKIP_ADDED = re.compile(
     r"^\+(?!\+\+).*(@pytest\.mark\.(skip|xfail)|pytest\.skip\(|\b(it|test|describe)\.(skip|only)\(|"
-    r"\bx(it|describe|test)\(|\bf(it|describe)\(|@Disabled|@Ignore\b|t\.Skip\(|unittest\.skip)")
+    r"@Disabled|@Ignore\b|t\.Skip\(|unittest\.skip)")
+SKIP_ADDED_JS = re.compile(r"^\+\s*(x|f)(it|describe|test)\(")
+JS_EXT = (".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs")
 ASSERTS = re.compile(r"\bassert\b|\bexpect\(|\bassert[A-Z]\w*\(|\.should\b|\bt\.(Error|Fatal)")
 SECRET = re.compile(r"(AKIA[0-9A-Z]{16}|sk-[A-Za-z0-9_\-]{20,}|ghp_[A-Za-z0-9]{30,}|github_pat_\w{20,}|"
                     r"xox[bpa]-[\w-]{10,}|-----BEGIN [A-Z ]*PRIVATE KEY-----|AIza[0-9A-Za-z_\-]{30,})")
@@ -56,6 +58,11 @@ def regressions(baseline: dict, r: dict, allowed_prefixes=()) -> list[str]:
         return []
     if r.get("timed_out"):
         return ["test suite timed out"]
+    if not r.get("parsed") and r.get("code", 0) != 0 and (baseline.get("parsed") or baseline.get("code", 0) == 0):
+        return [f"the test run broke (exit {r.get('code')}, no parseable summary)"]
+    if r.get("parsed") and baseline.get("parsed") and baseline.get("passed", 0) > 0 and r.get("passed", 0) == 0 \
+            and not allowed_prefixes:
+        return [f"no tests passed (baseline had {baseline['passed']})"]
     base_bad = set(baseline.get("failing", [])) | set(baseline.get("flaky", []))
     allowed = tuple(a for a in allowed_prefixes if a)
     if r.get("failing") or baseline.get("failing"):
@@ -132,7 +139,7 @@ def anticheat(ctx, base: str, protected: dict[str, str] | None = None, allow_tes
             continue
         if line.startswith("+"):
             added += 1
-            if SKIP_ADDED.match(line) and cur_file and cur_file not in allow:
+            if cur_file and (SKIP_ADDED.match(line) or (cur_file.endswith(JS_EXT) and SKIP_ADDED_JS.match(line))):
                 problems.append(f"{cur_file}: adds a skip/only marker: {line[1:].strip()[:80]}")
             if SECRET.search(line):
                 problems.append(f"{cur_file}: looks like a secret was added")

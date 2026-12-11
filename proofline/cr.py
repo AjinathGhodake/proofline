@@ -70,6 +70,10 @@ class CRWatcher(threading.Thread):
         self.seen.add(key)
         cr = {"key": key, "source": source, "ref": ref, "text": text.strip()[:20000], "arrived_at": time.time(),
               "hash": sha256_bytes(text.encode())[:16]}
+        with self.ctx.lock:  # persisted before it is queued: a crash cannot lose it
+            self.ctx.state.setdefault("cr_pending", []).append(cr)
+            self._persist()
+            self.ctx.save()
         self.ctx.ev.emit("cr.detected", source=source, ref=ref, chars=len(text), hash=cr["hash"])
         self.q.put(cr)
 
@@ -97,6 +101,10 @@ class CRWatcher(threading.Thread):
         self._git("fetch", "-q", remote, timeout=90)
         sha = self._ref_sha()
         if not sha or sha == self.git_last:
+            return
+        if subprocess.run(["git", "merge-base", "--is-ancestor", sha, "HEAD"], cwd=self.ctx.root,
+                          capture_output=True).returncode == 0:
+            self.git_last = sha  # our own push moved the ref: not a change request
             return
         prev = self.git_last
         self.git_last = sha
@@ -142,7 +150,8 @@ class CRWatcher(threading.Thread):
             return
         if not self.gh_started and not self.ctx.state["cr_watch"].get("gh_baselined"):
             self.gh_seen |= {i["number"] for i in items}
-            self.ctx.state["cr_watch"]["gh_baselined"] = True
+            with self.ctx.lock:
+                self.ctx.state["cr_watch"]["gh_baselined"] = True
         self.gh_started = True
         for i in items:
             if i["number"] not in self.gh_seen:

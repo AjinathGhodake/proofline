@@ -15,10 +15,15 @@ from .toolchain import is_test_path
 from .util import trim_output
 
 
-def _green(r: dict) -> bool:
-    if r.get("timed_out") or r.get("code", 1) != 0:
+def _green(r: dict, base_failing=()) -> bool:
+    """Green = the run passed, or the only failures are ones that already failed at baseline."""
+    if r.get("timed_out"):
         return False
-    return (not r.get("parsed")) or r.get("passed", 0) > 0
+    if r.get("code", 1) == 0:
+        return (not r.get("parsed")) or r.get("passed", 0) > 0
+    if r.get("parsed") and r.get("failing") and r.get("passed", 0) > 0:
+        return all(f in set(base_failing) for f in r["failing"])
+    return False
 
 
 def _reqs_for(ctx, t) -> list[dict]:
@@ -130,6 +135,7 @@ def write_test(ctx, t: dict, sel: list[str], kws, deadline: float, base: str):
             if p == tf or is_test_path(p):
                 return gates.forbidden_reason(p)
             return "only the test file may be written in this step"
+        existed = {e.path for e in edits if e.path and (Path(ctx.root) / e.path).exists()}
         applied, errs = apply_edits(ctx.root, edits, forbid)
         if not applied:
             ctx.llm.note_outcome(False)
@@ -137,6 +143,7 @@ def write_test(ctx, t: dict, sel: list[str], kws, deadline: float, base: str):
             ctx.git.reset_to(base)
             continue
         ctx.llm.note_outcome(True)
+        t["tests_created"] = [p for p in applied if p not in existed]
         syn = gates.syntax_errors(ctx, applied)
         if syn:
             feedback = "\nPREVIOUS ATTEMPT FAILED: the test has syntax errors:\n" + "\n".join(syn) + "\n"
@@ -144,8 +151,9 @@ def write_test(ctx, t: dict, sel: list[str], kws, deadline: float, base: str):
             continue
         snapshot = {p: (Path(ctx.root) / p).read_text(encoding="utf-8", errors="replace") for p in applied}
         r = gates.run_tests(ctx, applied)
-        ctx.ev.emit("task.test_written", task=t["id"], files=applied, result=gates.summarize(r), green=_green(r))
-        return applied, snapshot, r, ("already" if _green(r) else "red")
+        green = _green(r, ctx.state["baseline"].get("failing", []))
+        ctx.ev.emit("task.test_written", task=t["id"], files=applied, result=gates.summarize(r), green=green)
+        return applied, snapshot, r, ("already" if green else "red")
     ctx.git.reset_to(base)
     return None
 
@@ -171,14 +179,34 @@ def run_task(ctx, t: dict) -> str:
     try:
         return _run(ctx, t, base, kws, deadline)
     except TaskTimeout:
-        _restore(ctx, base, None)
+        _safe_restore(ctx, base)
         return _finish(ctx, t, "blocked", "task time budget used up")
     except DeadlineHit:
-        _restore(ctx, base, None)
+        _safe_restore(ctx, base)
         return _finish(ctx, t, "blocked", "run deadline reached")
     except LLMError as e:
-        _restore(ctx, base, None)
+        _safe_restore(ctx, base)
+        t["requeues"] = t.get("requeues", 0) + 1
+        if t["requeues"] <= 2:  # endpoint outage: put the task back and try again later
+            t["not_before"] = time.time() + 60
+            return _finish(ctx, t, "pending", f"model unavailable, requeued: {str(e)[:200]}")
         return _finish(ctx, t, "blocked", f"model unavailable: {str(e)[:200]}")
+    except Exception as e:  # any bug or odd input: never kill the run, block this task and move on
+        import traceback
+        ctx.ev.emit("task.internal_error", task=t["id"], error=f"{type(e).__name__}: {e}"[:300],
+                    trace=traceback.format_exc()[-1500:])
+        _safe_restore(ctx, base)
+        return _finish(ctx, t, "blocked", f"internal error: {type(e).__name__}: {str(e)[:200]}")
+
+
+def _safe_restore(ctx, base):
+    try:
+        lock = Path(ctx.root) / ".git" / "index.lock"
+        if lock.exists():
+            lock.unlink()
+        _restore(ctx, base, None)
+    except Exception as e:
+        ctx.ev.emit("task.restore_error", error=str(e)[:300])
 
 
 def _finish(ctx, t, status, note="", commit=None):
@@ -190,8 +218,8 @@ def _finish(ctx, t, status, note="", commit=None):
         t["commit"] = commit
     ctx.state["current_task"] = None
     ctx.save()
-    ctx.ev.emit(f"task.{status}", task=t["id"], note=note[:300], commit=commit or "",
-                seconds=round(t["finished_at"] - t["started_at"], 1))
+    ctx.ev.emit(f"task.{'requeued' if status == 'pending' else status}", task=t["id"], note=note[:300],
+                commit=commit or "", seconds=round(t["finished_at"] - t["started_at"], 1))
     return status
 
 
@@ -206,6 +234,7 @@ def _run(ctx, t, base, kws, deadline) -> str:
         if wt:
             test_files, snapshot, test_res, verdict = wt
             t["tests_added"] = test_files
+            t.setdefault("tests_created", [])
             if verdict == "already":
                 full = gates.run_tests(ctx) if ctx.full_suite_now() else None
                 if full is None or not gates.regressions(ctx.state["baseline"], full, stale_tests):
@@ -259,7 +288,8 @@ def _run(ctx, t, base, kws, deadline) -> str:
             ctx.ev.emit("task.attempt_failed", task=t["id"], attempt=attempt, reason="no edit blocks")
             continue
         protected = snapshot or {}
-        allow_tests = set(stale_tests) if not removal else None
+        free_tests = removal or t.get("allow_test_edits")
+        allow_tests = set(stale_tests)
 
         def forbid(p):
             why = gates.forbidden_reason(p)
@@ -267,7 +297,7 @@ def _run(ctx, t, base, kws, deadline) -> str:
                 return why
             if p in protected:
                 return "the acceptance test must not be changed"
-            if is_test_path(p) and not removal and p not in (allow_tests or ()):
+            if is_test_path(p) and not free_tests and p not in allow_tests:
                 return "do not edit test files in this step"
             return None
         applied, errs = apply_edits(ctx.root, edits, forbid)
@@ -277,9 +307,13 @@ def _run(ctx, t, base, kws, deadline) -> str:
             ctx.ev.emit("task.attempt_failed", task=t["id"], attempt=attempt, reason="edits did not apply", detail=errs[:3])
             continue
         problems = gates.syntax_errors(ctx, applied)
-        problems += gates.anticheat(ctx, base, protected=protected,
-                                    allow_test_changes=stale_tests if not removal else ctx.stale_test_files(t),
-                                    allow_test_delete=removal)
+        allowed_changes = stale_tests if not removal else ctx.stale_test_files(t)
+        if free_tests and not removal:
+            edited = [p for s_, p in ctx.git.name_status(base) if s_ == "M" and is_test_path(p) and p not in protected]
+            if edited:
+                t["updated_existing_tests"] = edited
+        problems += gates.anticheat(ctx, base, protected=protected, allow_test_changes=allowed_changes,
+                                    allow_test_delete=bool(removal))
         if errs:
             problems += errs
         if problems:
@@ -289,7 +323,7 @@ def _run(ctx, t, base, kws, deadline) -> str:
         if test_files:
             r = gates.run_tests(ctx, test_files)
             test_res = r
-            if not _green(r):
+            if not _green(r, ctx.state["baseline"].get("failing", [])):
                 feedback = "\nPREVIOUS ATTEMPT FAILED: the test still fails:\n" + trim_output(r["output"], 3000) + "\n"
                 ctx.ev.emit("task.attempt_failed", task=t["id"], attempt=attempt, reason="acceptance test red",
                             result=gates.summarize(r))
@@ -312,6 +346,10 @@ def _run(ctx, t, base, kws, deadline) -> str:
             t.setdefault("notes", []).append("lint warnings (non-blocking)")
         summary = gates.summarize(full or test_res or {"skipped_run": True})
         sha = ctx.git.commit_all(f"{t['id']} [{','.join(t['req_ids'])}] {t['title']} (tests: {summary})")
+        if not sha:
+            feedback = "\nPREVIOUS ATTEMPT FAILED: your edits changed nothing. Make the change the task asks for.\n"
+            ctx.ev.emit("task.attempt_failed", task=t["id"], attempt=attempt, reason="no change")
+            continue
         t["test_result"] = summary
         t["full_suite_checked"] = full is not None
         return _finish(ctx, t, "passed", f"attempt {attempt}", sha)
