@@ -1,0 +1,49 @@
+# Proofline factory config. Copy to factory.yaml (gitignored) and fill in at kickoff.
+run:
+  repo: ../target-fork            # the forked repo, already cloned
+  brief: ./BRIEF.md               # the problem statement, pasted verbatim at 2:30 PM
+  hard_stop: "16:30"              # local time; the factory stops new work 30 min before
+  push: true                      # push at every green checkpoint and at the end
+  remote: origin
+  author_name: Ajinath Ghodake
+  author_email: ajinath.ghodake@coditas.com
+
+models:
+  # Fill in from the kickoff. Any OpenAI-compatible endpoint works (vLLM, Ollama, OpenRouter, Groq, NIM...).
+  endpoints:
+    - name: shared
+      base_url: http://REPLACE-ME:8000/v1
+      api_key_env: SHARED_API_KEY
+      # extra_body: {chat_template_kwargs: {enable_thinking: false}}   # Qwen3 on vLLM: switch thinking off
+  roles:
+    plan: [shared/REPLACE-MODEL]  # first = preferred; the rest is the fallback chain
+    edit: [shared/REPLACE-MODEL]
+  max_concurrency: 2              # halves itself on HTTP 429, creeps back up after successes
+  timeout_s: 180
+  max_tokens: 4096
+  context_tokens: 32768           # set from `proofline probe` / the organizers
+
+exec:
+  mode: host                      # host | docker (docker uses exec.image on context desktop-linux)
+  image: null
+  install: auto                   # or an explicit command
+  test: auto
+  test_one: auto                  # template with {files}
+
+cr:
+  inbox: ~/proofline-inbox        # declared manual fallback: drop the CR text here as a file
+  git_ref: null                   # e.g. upstream/main if the CR is pushed to the original repo
+  git_remotes: []                 # e.g. [{name: upstream, url: https://github.com/org/repo.git}]
+  urls: []
+  gh_repo: null                   # e.g. org/repo to watch new issues
+  poll_s: 10
+  expect_count: 1
+
+tasks:
+  max_attempts: 3
+  max_minutes: 12
+  max_tasks: 12
+
+report:
+  title: Proofline run report
+  team: Aj
