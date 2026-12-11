@@ -41,13 +41,13 @@ def main(cfg: dict) -> int:
     rd = Path(cfg["run"]["run_dir"])
     stale_s = max(900.0, float(cfg["exec"]["test_timeout_s"]) + 300)
     ev = Evidence(rd, quiet=True)
-    force_min = float(cfg["run"]["force_finalize_min"])
     while True:
         st = read_json(rd / "state.json", {}) or {}
         if st.get("phase") == "done":
             return 0
         hb = read_json(rd / "heartbeat.json", {}) or {}
         hard = st.get("hard_stop")
+        force_min = float((st.get("margins") or {}).get("force_finalize_min", cfg["run"]["force_finalize_min"]))
         if hard and time.time() >= hard - force_min * 60:
             finalizing_flag(cfg).write_text(str(time.time()))
             ev.emit("watchdog.deadline", note="stopping the orchestrator to finalize")

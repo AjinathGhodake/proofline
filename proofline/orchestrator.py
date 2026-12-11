@@ -61,14 +61,17 @@ class Ctx:
     def hard_stop(self) -> float:
         return self.state["hard_stop"]
 
+    def margin(self, key: str) -> float:
+        return float((self.state.get("margins") or {}).get(key, self.cfg["run"][key]))
+
     def stop_new_at(self) -> float:
-        return self.hard_stop() - float(self.cfg["run"]["stop_new_tasks_min"]) * 60
+        return self.hard_stop() - self.margin("stop_new_tasks_min") * 60
 
     def final_gate_at(self) -> float:
-        return self.hard_stop() - float(self.cfg["run"]["final_gate_min"]) * 60
+        return self.hard_stop() - self.margin("final_gate_min") * 60
 
     def force_at(self) -> float:
-        return self.hard_stop() - float(self.cfg["run"]["force_finalize_min"]) * 60
+        return self.hard_stop() - self.margin("force_finalize_min") * 60
 
     # -- policy helpers
     def full_suite_now(self) -> bool:
@@ -88,6 +91,16 @@ class Ctx:
 
 # ====================================================================== phases
 
+def effective_margins(cfg: dict, total_min: float) -> dict:
+    """The defaults (30/25/8 min) suit a 2-hour run. Short runs scale them so work can actually start."""
+    r = cfg["run"]
+    m = {k: float(r[k]) for k in ("stop_new_tasks_min", "final_gate_min", "force_finalize_min")}
+    if m["stop_new_tasks_min"] > 0.4 * total_min:
+        f = 0.25 * total_min / m["stop_new_tasks_min"]
+        m = {k: round(v * f, 2) for k, v in m.items()}
+    return m
+
+
 def _start(ctx: Ctx):
     cfg, st = ctx.cfg, ctx.state
     started = time.time()
@@ -99,6 +112,7 @@ def _start(ctx: Ctx):
         cp_n=0, last_green_sha=None, passed_since_cp=0, stale_tests=[], limitations=[], restarts=0,
     )
     st["last_green_sha"] = st["start_sha"]
+    st["margins"] = effective_margins(cfg, (st["hard_stop"] - started) / 60)
     dirty = ctx.git.has_changes()
     brief_path = cfg["run"].get("brief")
     brief = Path(brief_path).read_text(encoding="utf-8") if brief_path and Path(brief_path).exists() else ""
@@ -107,7 +121,7 @@ def _start(ctx: Ctx):
     ctx.ev.emit("run.start", start_sha=st["start_sha"], branch=st["branch"], hard_stop=clock(st["hard_stop"]),
                 config_hash=cfg["_hash"], allowlist=st["allowlist"], models=st["models"], pid=os.getpid(),
                 stdin_is_tty=sys.stdin.isatty() if sys.stdin else False, repo_dirty_at_start=dirty,
-                brief_chars=len(brief))
+                brief_chars=len(brief), margins_min=st["margins"])
     if not brief.strip():
         raise SystemExit("run.brief is missing or empty: write the problem statement to the brief file first")
 
