@@ -226,3 +226,29 @@ def test_acceptance_test_goes_to_a_new_file(tmp_path):
     assert guess_test_file(ctx, t, ["library.py"]) == "tests/test_library_t03.py"
     t2 = {"id": "T04", "test_file": "src/a.test.ts", "files": [], "new_files": []}
     assert guess_test_file(ctx, t2, []) == "src/a.t04.test.ts"
+
+
+def test_loop_detection_and_false_positives():
+    from proofline.protocol import find_block_repeat, find_loop
+    good = "lib.py\n<<<<<<< SEARCH\nx = 1\n=======\nx = 2\n>>>>>>> REPLACE\n"
+    loop = good + ">>>>>>> REPLACE\n" * 300
+    cut = find_loop(loop)
+    assert cut is not None and len(good) <= cut <= len(good) + 40
+    from proofline.protocol import parse_edits
+    assert len(parse_edits(loop[:cut])) == 1
+    js = '{"requirements":[' + ",".join('{"id":"R%d","text":"same requirement text here","acceptance":["a"]}' % i for i in range(1, 40))
+    cut = find_loop(js)
+    assert cut is not None and cut < len(js) // 2
+    tests = "\n".join(f"def test_{i}():\n    assert add({i}, {i}) == {2 * i}\n" for i in range(12))
+    assert find_loop(tests) is None and find_block_repeat(tests) is None
+    rep = good * 3
+    assert find_block_repeat(rep) == 2 * len(good)
+    echo = good + "\nTo create a new file, or to rewrite a whole file:\nFILE: x.py\n"
+    assert find_block_repeat(echo) == len(good) + 1
+
+
+def test_requirement_dedupe():
+    from proofline.spec import validate_reqs
+    r = {"requirements": [{"id": "R1", "text": "Borrow a book."}, {"id": "R2", "text": "Return a book"},
+                          {"id": "R3", "text": "borrow a book"}]}
+    assert [x["text"] for x in validate_reqs(r)["requirements"]] == ["Borrow a book.", "Return a book"]

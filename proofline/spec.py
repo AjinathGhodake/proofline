@@ -68,17 +68,25 @@ def _norm_req(r: dict, i: int) -> dict:
     return {"id": rid, "text": text, "acceptance": [str(a).strip() for a in acc if str(a).strip()][:6] or [f"WHEN used THEN {text}"]}
 
 
+def _text_key(text: str) -> str:
+    return re.sub(r"\W+", " ", text.lower()).strip()
+
+
 def validate_reqs(obj) -> dict:
     if isinstance(obj, list):
         obj = {"requirements": obj}
     reqs = obj.get("requirements")
     if not isinstance(reqs, list) or not reqs:
         raise Invalid('expected {"requirements":[...]} with at least one item')
-    out, seen = [], set()
+    out, seen, texts = [], set(), set()
     for i, r in enumerate(reqs, 1):
         if not isinstance(r, dict):
             raise Invalid("each requirement must be an object")
         n = _norm_req(r, i)
+        t = _text_key(n["text"])
+        if t in texts:  # a looping model repeats the same requirements; keep the first copy
+            continue
+        texts.add(t)
         if n["id"] in seen:
             n["id"] = f"R{i}"
         seen.add(n["id"])
@@ -137,8 +145,10 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
         items = obj.get("requirements")
         if not isinstance(items, list) or not items:
             raise Invalid('expected {"requirements":[...]}')
-        out = []
+        out, seen_ids, seen_texts = [], set(), set()
         for i, r in enumerate(items, 1):
+            if not isinstance(r, dict):
+                continue
             st = str(r.get("status", "unchanged")).lower().strip()
             if st not in ("unchanged", "modified", "removed", "added"):
                 raise Invalid(f"bad status {st!r}")
@@ -148,6 +158,11 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
             n["status"] = st
             if st != "added" and n["id"] not in known:
                 n["status"] = "added"
+            tk = _text_key(n["text"])
+            if (n["status"] != "added" and n["id"] in seen_ids) or (n["status"] == "added" and tk in seen_texts):
+                continue  # repeated by a looping model
+            seen_ids.add(n["id"])
+            seen_texts.add(tk)
             out.append(n)
         ids = {r["id"] for r in out}
         for r in reqs:  # anything the model dropped stays unchanged

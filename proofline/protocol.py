@@ -26,6 +26,69 @@ class ParseError(Exception):
 
 # ---------------------------------------------------------------- JSON salvage
 
+_DIGIT = str.maketrans("123456789", "000000000")
+
+
+def find_loop(text: str, min_period: int = 20, max_period: int = 1500, min_span: int = 400) -> int | None:
+    """Detect a degenerate repetition loop at the END of text (weak/quantised models do this).
+    Returns the index to cut at (keeping one copy of the repeated block), or None.
+    The same block, digits ignored (so R13, R14... count as repeats), must repeat back to back
+    at least 4 times and cover at least min_span characters, so normal code is not flagged."""
+    n = len(text)
+    if n < min_span:
+        return None
+    norm = text.translate(_DIGIT)
+    for p in range(min_period, min(max_period, n // 4) + 1):
+        reps = max(4, -(-min_span // p))
+        if reps * p > n:
+            continue
+        block = norm[n - p:]
+        if all(norm[n - (k + 1) * p: n - k * p] == block for k in range(1, reps)):
+            start = n - reps * p
+            while start - p >= 0 and norm[start - p:start] == block:
+                start -= p
+            return start + p
+    # one long line repeated (e.g. blank or 'pass' lines that are not exactly periodic)
+    lines = norm[-6000:].splitlines()
+    if len(lines) >= 60:
+        tail = lines[-60:]
+        if len(set(l.strip() for l in tail)) <= 2:
+            keep = len(norm) - len("\n".join(lines[-60:]))
+            return max(0, keep)
+    return None
+
+
+_ECHO = ("to create a new file, or to rewrite a whole file:", "to change part of an existing file:", "output format.")
+
+
+def find_block_repeat(text: str, max_same: int = 2) -> int | None:
+    """Edit replies: cut where a looping model starts re-sending the same edit block a third time
+    (same file + same first SEARCH line, or the same FILE: path), or echoes the format instructions."""
+    seen: dict = {}
+    pos, prev, lines = 0, "", text.splitlines(keepends=True)
+    for i, line in enumerate(lines):
+        s = line.strip()
+        low = s.lower()
+        if pos > 0 and any(low.startswith(e) for e in _ECHO):
+            return pos
+        key, start = None, pos
+        if s.upper().startswith("FILE:"):
+            key = ("FILE", s[5:].strip().strip("`*"))
+        elif s.startswith("<<<<<<<") and "SEARCH" in s:
+            first = next((l.strip() for l in lines[i + 1:] if l.strip()), None)
+            if first is not None:
+                key = (prev.strip("`* "), first)
+                start = pos - len(lines[i - 1]) if i > 0 and lines[i - 1].strip() == prev else pos
+        if key:
+            seen[key] = seen.get(key, 0) + 1
+            if seen[key] > max_same:
+                return max(0, start)
+        if s:
+            prev = s
+        pos += len(line)
+    return None
+
+
 def _balanced(text: str, start: int) -> str | None:
     stack, in_str, esc = [], False, False
     pairs = {"{": "}", "[": "]"}

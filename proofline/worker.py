@@ -212,6 +212,61 @@ def run_task(ctx, t: dict) -> str:
         return _finish(ctx, t, "blocked", f"internal error: {type(e).__name__}: {str(e)[:200]}")
 
 
+TEST_CASE = re.compile(r"^\s*(?:async\s+)?def\s+test\w*|^\s*(?:it|test)\s*\(|@Test\b|^\s*func\s+Test\w*", re.M)
+
+
+def review_test(ctx, t, req, snapshot: dict, r: dict, base: str, deadline):
+    """When code keeps failing on part of the task's own new acceptance test, ask whether the TEST is wrong
+    (weak models often write self-contradicting cases). Returns (new_snapshot, red_result) or None.
+    Guardrails: only this task's new test may change; it must keep assertions, keep at least half its cases,
+    add no skip markers, and must still FAIL on the code from before the task."""
+    _check_time(deadline)
+    paths = list(snapshot)
+    test_txt = "\n".join(f"### {p}\n```\n{c[:5000]}\n```" for p, c in snapshot.items())
+    user = prompt("test_review", req_id=req["id"], req_text=req["text"],
+                  acceptance="\n".join(f"- {a}" for a in req["acceptance"]), test=test_txt,
+                  diff=trim_output(ctx.git.diff(base, 3), 4000), test_output=trim_output(r.get("output", ""), 3000),
+                  test_file=paths[0], example_path=paths[0])
+    rep = ctx.llm.chat("edit", [system(), {"role": "user", "content": user}], tag=f"{t['id']}-testreview",
+                       max_tokens=int(ctx.cfg["models"]["max_tokens"]))
+    text = rep.text.strip()
+    m = re.search(r"REASON:\s*(.+)", text)
+    reason = (m.group(1).strip() if m else "")[:300]
+    edits = [e for e in parse_edits(text) if e.path in snapshot or (len(paths) == 1 and not e.path)]
+    if not edits:
+        ctx.ev.emit("task.test_kept", task=t["id"], verdict="test is correct" if "KEEP" in text[:50] else "no usable answer")
+        return None
+
+    def reject(why):
+        ctx.ev.emit("task.test_revision_rejected", task=t["id"], reason=why, model_reason=reason)
+        return None
+    _restore(ctx, base, snapshot)
+    applied, errs = apply_edits(ctx.root, edits, lambda p: None if p in snapshot else "only the acceptance test may change",
+                                default_path=paths[0] if len(paths) == 1 else None)
+    if not applied:
+        return reject("; ".join(errs)[:200] or "edits did not apply")
+    new = {p: (Path(ctx.root) / p).read_text(encoding="utf-8", errors="replace") for p in paths}
+    for p in paths:
+        old_n, new_n = len(TEST_CASE.findall(snapshot[p])), len(TEST_CASE.findall(new[p]))
+        if new_n < max(1, -(-old_n // 2)):
+            return reject(f"{p}: drops too many test cases ({old_n} -> {new_n})")
+        if not gates.ASSERTS.search(new[p]) and "raises" not in new[p]:
+            return reject(f"{p}: has no assertions")
+        if any(gates.SKIP_ADDED.search("+" + line) for line in new[p].splitlines()):
+            return reject(f"{p}: adds a skip marker")
+    errs = gates.syntax_errors(ctx, paths)
+    if errs:
+        return reject(errs[0][:200])
+    rb = gates.run_tests(ctx, paths)  # code is back at base here: the revised test must still fail
+    if _green(rb, ctx.state["baseline"].get("failing", [])):
+        return reject("the revised test passes without the task's code, so it no longer tests the task")
+    ctx.ev.emit("task.test_revised", task=t["id"], reason=reason or "(model gave no reason)", files=paths,
+                cases=sum(len(TEST_CASE.findall(c)) for c in new.values()), on_base=gates.summarize(rb))
+    t.setdefault("notes", []).append(f"acceptance test corrected once: {reason or 'no reason given'}")
+    t["test_revised"] = True
+    return new, rb
+
+
 def _safe_restore(ctx, base):
     try:
         lock = Path(ctx.root) / ".git" / "index.lock"
@@ -257,7 +312,7 @@ def _run(ctx, t, base, kws, deadline) -> str:
                 test_files, snapshot = [], None
         else:
             t.setdefault("notes", []).append("no acceptance test could be written; gated on the existing suite only")
-    feedback, last_hash = "", None
+    feedback, last_hash, last_failing = "", None, []
     max_attempts = int(ctx.cfg["tasks"]["max_attempts"])
     for attempt in range(1, max_attempts + 1):
         _check_time(deadline)
@@ -342,6 +397,22 @@ def _run(ctx, t, base, kws, deadline) -> str:
                 feedback = "\nPREVIOUS ATTEMPT FAILED: the test still fails:\n" + trim_output(r["output"], 3000) + "\n"
                 ctx.ev.emit("task.attempt_failed", task=t["id"], attempt=attempt, reason="acceptance test red",
                             result=gates.summarize(r))
+                failing_now = sorted(r.get("failing") or [])
+                partial = r.get("parsed") and r.get("passed", 0) > 0 and (r.get("failed", 0) + r.get("errors", 0)) > 0
+                if (snapshot and not t.get("test_revised") and attempt < max_attempts and ctx.cfg["tasks"].get("review_tests", True)
+                        and (partial or (failing_now and failing_now == last_failing))):
+                    prev_diff = trim_output(ctx.git.diff(base, 3), 3000)
+                    try:
+                        rv = review_test(ctx, t, req, snapshot, r, base, deadline)
+                    except (LLMError, Invalid):
+                        rv = None
+                    if rv:
+                        snapshot, test_res = rv
+                        test_files = list(snapshot)
+                        last_hash = None
+                        feedback = ("\nThe acceptance test was wrong and has been corrected (see TEST above). Your previous code "
+                                    "may now pass it; here it is again, re-apply it or fix it:\n" + prev_diff + "\n")
+                last_failing = failing_now
                 continue
         full = gates.run_tests(ctx) if (ctx.full_suite_now() or not test_files) else None
         if full is not None:

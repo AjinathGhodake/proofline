@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
 
-from .protocol import strip_think
+from .protocol import find_block_repeat, find_loop, strip_think
 from .util import atomic_write
 
 
@@ -122,6 +122,7 @@ class LLM:
         self.recent: list[tuple[float, bool]] = []
         self.n = len(list(self.tdir.glob("*.json")))
         self.last_had_reasoning = False
+        self.last_loop_cut = 0
         self.beat = None  # set by the orchestrator: heartbeat callback during long calls
 
     # -- routing
@@ -206,9 +207,17 @@ class LLM:
             if not isinstance(data, dict) or not data.get("choices"):
                 raise LLMError(f"unexpected response shape: {str(data)[:200]}")
             msg = data["choices"][0].get("message") or {}
-            return msg.get("content") or "", data.get("usage") or {}
+            text = msg.get("content") or ""
+            cut = find_loop(text)
+            if cut is None:
+                cut = find_block_repeat(text)
+            if cut is not None:
+                self.last_loop_cut = len(text) - cut
+                text = text[:cut]
+            return text, data.get("usage") or {}
         parts, usage, last_beat = [], {}, time.time()
         cap = float(self.m.get("max_call_s") or 900)
+        size, next_check = 0, 800
         for raw in resp:
             line = raw.decode("utf-8", "replace").strip()
             if not line.startswith("data:"):
@@ -228,6 +237,16 @@ class LLM:
             delta = ch.get("delta") or ch.get("message") or {}
             if delta.get("content"):
                 parts.append(delta["content"])
+                size += len(delta["content"])
+                if size >= next_check:  # stop a degenerate repetition loop instead of paying for it
+                    next_check = size + 400
+                    text = "".join(parts)
+                    cut = find_loop(text)
+                    if cut is None:
+                        cut = find_block_repeat(text)
+                    if cut is not None:
+                        self.last_loop_cut = len(text) - cut
+                        return text[:cut], {}
             now = time.time()
             if now - last_beat > 20:
                 self._beat("streaming model reply")
@@ -277,6 +296,7 @@ class LLM:
                 with self.limiter:
                     req = urllib.request.Request(url, data=data_bytes, headers=headers, method="POST")
                     kw = {"context": self.ctx} if url.startswith("https") else {}
+                    self.last_loop_cut = 0
                     with urllib.request.urlopen(req, timeout=float(self.m["timeout_s"]), **kw) as resp:
                         raw_text, usage = self._read(resp, ep, t0)
                 self.last_had_reasoning = "<think>" in raw_text.lower()
@@ -297,7 +317,8 @@ class LLM:
                 pt = int(usage.get("prompt_tokens") or 0) or sum(len(m["content"]) for m in messages) // 4
                 ct = int(usage.get("completion_tokens") or 0) or len(text) // 4
                 self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt,
-                          completion_tokens=ct, attempt=attempt + 1, estimated_tokens=not usage)
+                          completion_tokens=ct, attempt=attempt + 1, estimated_tokens=not usage,
+                          **({"loop_cut_chars": self.last_loop_cut} if self.last_loop_cut else {}))
                 return Reply(text, ref, lat, pt, ct)
             except DeadlineHit:
                 raise

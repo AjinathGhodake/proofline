@@ -63,6 +63,7 @@ DEFAULTS = {
     },
     "tasks": {
         "max_attempts": 3,
+        "review_tests": True,       # let the model correct its own contradictory acceptance test (once, guarded)
         "max_minutes": 12,
         "max_tasks": 12,
         "full_suite_every": 1,      # run the full suite after every N passed tasks (1 = always)
