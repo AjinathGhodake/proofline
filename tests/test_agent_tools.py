@@ -1,0 +1,180 @@
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from proofline.agent_tools import ACTIONS, Action, Toolbox, parse_action
+from proofline.config import DEFAULTS
+from proofline.protocol import ParseError
+from proofline.repo import list_files
+from proofline.util import run as run_cmd
+
+SUB_TEST = "import calc\n\n\ndef test_sub():\n    assert calc.subtract(3, 1) == 2\n"
+ADD_TEST = "from calc import add\n\n\ndef test_add_new():\n    assert add(1, 2) == 3\n"
+PYTEST = f"{sys.executable} -m pytest -q -rfE -p no:cacheprovider"
+
+
+class Git:
+    def __init__(self, root):
+        self.root = root
+
+    def head(self):
+        return subprocess.run(["git", "rev-parse", "HEAD"], cwd=self.root, capture_output=True, text=True).stdout.strip()
+
+
+class Ctx:
+    def __init__(self, root):
+        self.root = root
+        self.cfg = {"exec": {"test": PYTEST, "test_one": PYTEST + " {files}", "lint": "auto", "test_timeout_s": 120},
+                    "tasks": dict(DEFAULTS["tasks"])}
+        self.tc = {"test": PYTEST, "test_one": PYTEST + " {files}", "lint": "", "lang": "python"}
+        self.state = {"baseline": {"failing": []}, "stale_tests": []}
+        self.git = Git(root)
+
+    def sh(self, cmd, timeout):
+        return run_cmd(cmd, self.root, timeout)
+
+    def files(self):
+        return list_files(self.root)
+
+
+def make_repo(root: Path):
+    root.mkdir()
+    (root / "calc.py").write_text("def add(a, b):\n    return a + b\n\n\ndef ident(a):\n    return a\n")
+    (root / "conftest.py").write_text("")
+    (root / "big.py").write_text("".join(f"x{i} = {i}\n" for i in range(450)))
+    (root / "tests").mkdir()
+    (root / "tests" / "test_calc.py").write_text("from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n")
+    env = dict(os.environ, GIT_AUTHOR_NAME="t", GIT_AUTHOR_EMAIL="t@t", GIT_COMMITTER_NAME="t", GIT_COMMITTER_EMAIL="t@t")
+    for cmd in (["git", "init", "-q", "-b", "main"], ["git", "add", "-A"], ["git", "commit", "-qm", "init"]):
+        subprocess.run(cmd, cwd=root, check=True, env=env)
+
+
+@pytest.fixture
+def tb(tmp_path):
+    make_repo(tmp_path / "repo")
+    ctx = Ctx(tmp_path / "repo")
+    return Toolbox(ctx, {"id": "T1", "new_files": []}, ctx.git.head(), "tests/test_sub.py")
+
+
+@pytest.fixture
+def tb_red(tb):
+    tb.run(Action("write", {"path": tb.test_file, "content": SUB_TEST}))
+    tb.run(Action("test", {}))
+    assert tb.red_seen
+    return tb
+
+
+def test_actions_listed():
+    assert ACTIONS == ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "done", "stuck")
+
+
+def test_default_agent_commands():
+    assert "git status" in DEFAULTS["tasks"]["agent_commands"]
+
+
+def test_parse_action_takes_first_object():
+    a = parse_action('Sure.\n{"action":"read","path":"a.py"}\n{"action":"ls","dir":"."}')
+    assert a.name == "read" and a.args["path"] == "a.py" and "only the first" in a.note
+
+
+def test_parse_action_rejects_unknown():
+    with pytest.raises(ParseError, match="one of: read"):
+        parse_action('{"action":"delete_everything"}')
+
+
+def test_parse_action_rejects_missing_action_and_garbage():
+    with pytest.raises(ParseError):
+        parse_action('{"path":"a.py"}')
+    with pytest.raises(ParseError):
+        parse_action("no json here")
+
+
+def test_read_pages_and_numbers(tb):
+    o = tb.run(Action("read", {"path": "big.py"}))
+    assert o.header == "[read big.py 1-200 of 450]" and "   1| " in o.text
+    o = tb.run(Action("read", {"path": "big.py", "start": 201}))
+    assert o.header == "[read big.py 201-400 of 450]"
+
+
+def test_read_missing_and_fenced(tb):
+    assert not tb.run(Action("read", {"path": "nope.py"})).ok
+    assert not tb.run(Action("read", {"path": "../x"})).ok
+
+
+def test_grep_and_ls(tb):
+    o = tb.run(Action("grep", {"pattern": "def add"}))
+    assert "calc.py:1:" in o.text and o.ok
+    o = tb.run(Action("ls", {"dir": "."}))
+    assert "calc.py" in o.text and "tests/" in o.text
+
+
+def test_code_edit_refused_before_red_test(tb):
+    o = tb.run(Action("edit", {"path": "calc.py", "old": "def add", "new": "def add"}))
+    assert not o.ok and "failing test first" in o.text
+
+
+def test_red_requires_loaded_test(tb):
+    tb.run(Action("write", {"path": tb.test_file, "content": "import nope\n"}))
+    o = tb.run(Action("test", {}))
+    assert not tb.red_seen and "did not load" in o.text
+    tb.run(Action("write", {"path": tb.test_file, "content": SUB_TEST}))
+    tb.run(Action("test", {}))
+    assert tb.red_seen and tb.red_snapshot[tb.test_file] == SUB_TEST
+
+
+def test_green_first_run_marks_already(tb):
+    tb.run(Action("write", {"path": tb.test_file, "content": ADD_TEST}))
+    tb.run(Action("test", {}))
+    assert tb.already_green and not tb.red_seen
+
+
+def test_edit_then_green(tb_red):
+    new = "def subtract(a, b):\n    return a - b\n\n\ndef ident(a):"
+    o = tb_red.run(Action("edit", {"path": "calc.py", "old": "def ident(a):", "new": new}))
+    assert o.ok and "calc.py" in tb_red.changed
+    o = tb_red.run(Action("test", {}))
+    assert o.ok and "1 passed" in o.text
+
+
+def test_edit_ambiguous_old_is_refused(tb_red):
+    o = tb_red.run(Action("edit", {"path": "calc.py", "old": "return a", "new": "return b"}))
+    assert not o.ok and "2 places" in o.text
+
+
+def test_edit_miss_shows_nearest_region(tb_red):
+    o = tb_red.run(Action("edit", {"path": "calc.py", "old": "def ad(a, b):", "new": "x"}))
+    assert not o.ok and "def add(a, b):" in o.text
+
+
+def test_other_test_files_refused_unless_allowed(tb_red):
+    o = tb_red.run(Action("write", {"path": "tests/test_calc.py", "content": ""}))
+    assert not o.ok and "test file" in o.text
+    tb_red.t["allow_test_edits"] = True
+    assert tb_red.run(Action("write", {"path": "tests/test_calc.py", "content": "# ok\n"})).ok
+
+
+def test_stale_test_may_be_written(tb_red):
+    tb_red.ctx.state["stale_tests"] = ["tests/test_calc.py"]
+    assert tb_red.run(Action("write", {"path": "tests/test_calc.py", "content": "# ok\n"})).ok
+
+
+def test_paths_and_commands_are_fenced(tb_red):
+    for p in ("../x.py", "/etc/passwd", ".env", "pnpm-lock.yaml"):
+        assert not tb_red.run(Action("write", {"path": p, "content": "x"})).ok
+    for c in ("git status; rm -rf .", "git diff && echo", "git log | head", "git status > f", "echo `id`", "echo $(id)", "rm -rf ."):
+        assert not tb_red.run(Action("run", {"cmd": c})).ok
+    assert tb_red.run(Action("run", {"cmd": "git status"})).ok
+
+
+def test_plan_is_stored(tb):
+    tb.run(Action("plan", {"todo": ["write test", "add subtract"]}))
+    assert tb.todo == ["write test", "add subtract"]
+
+
+def test_run_output_is_trimmed(tb):
+    tb.ctx.cfg["tasks"]["agent_commands"] = ["python3 -c"]
+    o = tb.run(Action("run", {"cmd": "python3 -c \"print('x'*9000)\""}))
+    assert "[trimmed]" in o.text

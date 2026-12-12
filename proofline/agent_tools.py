@@ -1,0 +1,283 @@
+"""Agent tools: parse one JSON action from a model turn and execute it against the repo, test-first and fenced."""
+from __future__ import annotations
+
+import difflib
+import re
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import gates
+from .protocol import ParseError, extract_json, fuzzy_replace, safe_rel
+from .toolchain import is_test_path
+from .util import trim_output
+from .worker import _green, env_hint, phantom_imports
+
+ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "done", "stuck")
+READ_LINES = 200
+GREP_MAX = 50
+LS_MAX = 200
+OUT_CHARS = 3000
+RUN_TIMEOUT_S = 120
+_SHELL_META = (";", "&&", "||", "|", ">", "<", "`", "$(")
+_DEFAULT_COMMANDS = ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
+                     "python -m py_compile"]
+
+
+@dataclass
+class Action:
+    name: str
+    args: dict
+    note: str = ""
+
+
+@dataclass
+class Observation:
+    text: str
+    ok: bool = True
+    header: str = ""
+
+
+def parse_action(text: str) -> Action:
+    """One JSON object per turn: {"action": "...", ...args}. Extra objects are ignored and noted."""
+    obj = extract_json(text)
+    if isinstance(obj, list):
+        obj = next((o for o in obj if isinstance(o, dict)), None)
+    if not isinstance(obj, dict) or "action" not in obj:
+        raise ParseError('reply with exactly one JSON object with an "action" key, e.g. {"action": "read", "path": "src/a.py"}')
+    name = str(obj["action"]).strip().lower()
+    if name not in ACTIONS:
+        raise ParseError(f"unknown action {name!r}; the action must be one of: {', '.join(ACTIONS)}")
+    args = {k: v for k, v in obj.items() if k != "action"}
+    note = "only the first action was run; send one action per reply" if len(re.findall(r'"action"\s*:', text)) > 1 else ""
+    return Action(name, args, note)
+
+
+def _numbered(lines: list[str], first: int) -> str:
+    return "\n".join(f"{first + i:4d}| {ln[:300]}" for i, ln in enumerate(lines))
+
+
+def _squash(s: str) -> str:
+    return re.sub(r"\s+", " ", s).strip()
+
+
+def _capped(text: str) -> str:
+    out = trim_output(text, OUT_CHARS)
+    return out if len(out) == len(text) or "[trimmed]" in out else out + "\n[trimmed]"
+
+
+class Toolbox:
+    def __init__(self, ctx, t: dict, base: str, test_file: str):
+        self.ctx, self.t, self.base, self.test_file = ctx, t, base, test_file
+        self.red_seen = False
+        self.already_green = False
+        self.changed: list[str] = []
+        self.todo: list[str] = []
+        self.red_snapshot: dict[str, str] = {}
+
+    # -- dispatch
+    def run(self, a: Action) -> Observation:
+        fn = getattr(self, "_" + a.name, None)
+        if a.name not in ACTIONS or a.name in ("done", "stuck") or fn is None:
+            raise ValueError(f"Toolbox does not handle {a.name!r}")
+        try:
+            return fn(a.args)
+        except (KeyError, TypeError, ValueError) as e:
+            return Observation(f"bad arguments for {a.name}: {type(e).__name__}: {e}", ok=False)
+
+    @staticmethod
+    def _bad(msg: str) -> Observation:
+        return Observation(msg, ok=False)
+
+    def _path(self, args: dict, key: str = "path"):
+        raw = args.get(key)
+        p = safe_rel(str(raw)) if raw else None
+        if not p:
+            return None, self._bad(f"'{key}' must be a relative path inside the repo (no '..', not absolute)")
+        return p, None
+
+    # -- read-only tools
+    def _read(self, args: dict) -> Observation:
+        p, err = self._path(args)
+        if err:
+            return err
+        f = Path(self.ctx.root) / p
+        if not f.is_file():
+            return self._bad(f"{p} does not exist (use ls or grep to find the right path)")
+        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        start = max(1, int(args.get("start") or 1))
+        chunk = lines[start - 1:start - 1 + READ_LINES]
+        if not chunk:
+            return self._bad(f"{p} has {len(lines)} lines; start={start} is past the end")
+        end = start - 1 + len(chunk)
+        header = f"[read {p} {start}-{end} of {len(lines)}]"
+        more = f"\n[more: read again with \"start\": {end + 1}]" if end < len(lines) else ""
+        return Observation(header + "\n" + _numbered(chunk, start) + more, header=header)
+
+    def _grep(self, args: dict) -> Observation:
+        pat = str(args.get("pattern") or "")
+        if not pat:
+            return self._bad("'pattern' is required")
+        try:
+            rx = re.compile(pat)
+        except re.error:
+            rx = re.compile(re.escape(pat))
+        scope = safe_rel(str(args.get("path") or args.get("dir") or "")) or ""
+        hits, total = [], 0
+        for rel in self.ctx.files():
+            if scope not in ("", ".") and rel != scope and not rel.startswith(scope.rstrip("/") + "/"):
+                continue
+            try:
+                text = (Path(self.ctx.root) / rel).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            for n, ln in enumerate(text.splitlines(), 1):
+                if rx.search(ln):
+                    total += 1
+                    if len(hits) < GREP_MAX:
+                        hits.append(f"{rel}:{n}: {ln.strip()[:200]}")
+        header = f"[grep {pat} {total} matches]"
+        tail = f"\n[trimmed: showing {GREP_MAX} of {total}; narrow the pattern or pass \"path\"]" if total > GREP_MAX else ""
+        return Observation(header + "\n" + "\n".join(hits) + tail, header=header)
+
+    def _ls(self, args: dict) -> Observation:
+        d = safe_rel(str(args.get("dir") or args.get("path") or ".")) or ""
+        d = "" if d == "." else d.rstrip("/")
+        names = set()
+        for rel in self.ctx.files():
+            if d and not rel.startswith(d + "/"):
+                continue
+            rest = rel[len(d) + 1:] if d else rel
+            names.add(rest.split("/")[0] + ("/" if "/" in rest else ""))
+        if not names:
+            return self._bad(f"{d or '.'} is empty or does not exist")
+        items = sorted(names)
+        header = f"[ls {d or '.'} {len(items)} entries]"
+        tail = f"\n[trimmed: showing {LS_MAX} of {len(items)}]" if len(items) > LS_MAX else ""
+        return Observation(header + "\n" + "\n".join(items[:LS_MAX]) + tail, header=header)
+
+    # -- writes
+    def _gate_write(self, p: str):
+        why = gates.forbidden_reason(p)
+        if why:
+            return self._bad(f"{p}: {why}")
+        if is_test_path(p) and p != self.test_file:
+            if not (self.t.get("allow_test_edits") or p in self.ctx.state.get("stale_tests", [])):
+                return self._bad(f"{p} is an existing test file; only the acceptance test {self.test_file} may be changed")
+        elif not is_test_path(p) and p != self.test_file and not (self.red_seen or self.already_green):
+            return self._bad(f"write a failing test first: save it to {self.test_file} and run the test action "
+                             "until it runs and fails on an assertion; code edits come after that")
+        return None
+
+    def _save(self, p: str, content: str, verb: str) -> Observation:
+        f = Path(self.ctx.root) / p
+        f.parent.mkdir(parents=True, exist_ok=True)
+        f.write_text(content, encoding="utf-8")
+        if p not in self.changed:
+            self.changed.append(p)
+        header = f"[{verb} {p} {len(content.splitlines())} lines]"
+        return Observation(header, header=header)
+
+    def _write(self, args: dict) -> Observation:
+        p, err = self._path(args)
+        if err:
+            return err
+        if not isinstance(args.get("content"), str):
+            return self._bad("'content' (the whole file text) is required")
+        return self._gate_write(p) or self._save(p, args["content"], "write")
+
+    def _edit(self, args: dict) -> Observation:
+        p, err = self._path(args)
+        if err:
+            return err
+        old, new = args.get("old"), args.get("new")
+        if not isinstance(old, str) or not old.strip() or not isinstance(new, str):
+            return self._bad("'old' (non-empty text to replace) and 'new' are required")
+        refused = self._gate_write(p)
+        if refused:
+            return refused
+        f = Path(self.ctx.root) / p
+        if not f.is_file():
+            return self._bad(f"{p} does not exist; use write to create it")
+        content = f.read_text(encoding="utf-8", errors="replace")
+        n = content.count(old)
+        if n > 1:
+            return self._bad(f"'old' matches {n} places in {p}; include more surrounding lines so it matches exactly one")
+        out = content.replace(old, new, 1) if n == 1 else None
+        if n == 0 and _squash(old) in _squash(content):  # whitespace/indent drift only; a typo in 'old' is not guessed at
+            out = fuzzy_replace(content, old, new)
+        if out is None:
+            return self._bad(f"'old' was not found in {p}. Nearest region:\n{self._nearest(content, old)}")
+        return self._save(p, out, "edit")
+
+    @staticmethod
+    def _nearest(content: str, old: str) -> str:
+        lines, want = content.splitlines(), old.strip("\n").splitlines()
+        if not lines or not want:
+            return "(file is empty)"
+        n = len(want)
+        best, at = -1.0, 0
+        for i in range(max(1, len(lines) - n + 1)):
+            r = difflib.SequenceMatcher(None, "\n".join(lines[i:i + n]), "\n".join(want)).ratio()
+            if r > best:
+                best, at = r, i
+        lo = max(0, at - 2)
+        return _numbered(lines[lo:lo + max(8, n)], lo + 1)
+
+    # -- running things
+    def _test(self, args: dict) -> Observation:
+        p = safe_rel(str(args["path"])) if args.get("path") else self.test_file
+        if not p:
+            return self._bad("'path' must be a relative path inside the repo")
+        r = gates.run_tests(self.ctx, [p])
+        out = r.get("output", "")
+        green = _green(r, self.ctx.state.get("baseline", {}).get("failing", []))
+        bad = phantom_imports(self.ctx.root, out, [p], self.t.get("new_files") or [])
+        loaded = int(r.get("passed") or 0) + int(r.get("failed") or 0) > 0 and not bad and not r.get("timed_out")
+        header = f"[test {p}: {gates.summarize(r)}]"
+        body = _capped(re.sub(r"\x1b\[[0-9;]*m", "", out))
+        if not loaded:
+            why = (f"it imports {', '.join(bad)}, which exists nowhere and is not a file this task creates; import the real modules"
+                   if bad else "the run timed out" if r.get("timed_out") else
+                   "no test ran: fix the syntax/import/setup so it loads, copying the style of an existing test")
+            return Observation(f"{header}\nThe test file did not load: {why}\n{body}{env_hint(out)}", ok=False, header=header)
+        if p == self.test_file and not (self.red_seen or self.already_green):
+            if green:
+                self.already_green = not [c for c in self.changed if not is_test_path(c) and c != self.test_file]
+            else:
+                self.red_seen = True
+                self.red_snapshot = {self.test_file: (Path(self.ctx.root) / self.test_file).read_text(
+                    encoding="utf-8", errors="replace")}
+        return Observation(f"{header}\n{body}{env_hint(out) if not green else ''}", header=header)
+
+    def _allowed_commands(self) -> list[str]:
+        cfg, tc = self.ctx.cfg, self.ctx.tc
+        cmds = []
+        for src in (tc, cfg.get("exec") or {}):
+            for k in ("test", "test_one", "lint"):
+                v = str(src.get(k) or "").strip()
+                if v and v != "auto":
+                    cmds.append(v.split("{")[0].strip())
+        cmds += list((cfg.get("tasks") or {}).get("agent_commands") or _DEFAULT_COMMANDS)
+        return [c for c in cmds if c]
+
+    def _run(self, args: dict) -> Observation:
+        cmd = " ".join(str(args.get("cmd") or "").split())
+        if not cmd:
+            return self._bad("'cmd' is required")
+        if any(m in cmd for m in _SHELL_META):
+            return self._bad("no shell operators (; && || | > < ` $() ): run one plain command")
+        if not any(cmd == c or cmd.startswith(c + " ") for c in self._allowed_commands()):
+            return self._bad("command not allowed; allowed prefixes: " + ", ".join(self._allowed_commands()))
+        res = self.ctx.sh(cmd, timeout=RUN_TIMEOUT_S)
+        header = f"[run {cmd[:80]} exit {res.code}]"
+        return Observation(header + "\n" + _capped(res.out), ok=res.code == 0 and not res.timed_out, header=header)
+
+    def _plan(self, args: dict) -> Observation:
+        todo = args.get("todo")
+        if isinstance(todo, str):
+            todo = [todo]
+        if not isinstance(todo, list) or not todo:
+            return self._bad("'todo' must be a list of short steps")
+        self.todo = [str(x) for x in todo]
+        header = f"[plan {len(self.todo)} items]"
+        return Observation(header + "\n" + "\n".join(f"- {x}" for x in self.todo), header=header)

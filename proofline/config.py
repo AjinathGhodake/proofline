@@ -73,6 +73,8 @@ DEFAULTS = {
         "full_suite_max_s": 120,    # if baseline is slower than this, use every 3
         "diff_cap_lines": 800,
         "whole_file_max_lines": 150,
+        "agent_commands": ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
+                           "python -m py_compile"],   # extra command prefixes the agent's `run` action may use
     },
     "deps": {                       # a test that fails only because a package is missing: add it as a dev dependency
         "auto_install": True,
