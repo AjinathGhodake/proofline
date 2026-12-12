@@ -263,6 +263,9 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     except Exception as e:
         st["ended"] = st["ended"] or _cut_short(e)
         raise
+    except (SystemExit, KeyboardInterrupt):  # the run was stopped, not the attempt: a resume picks it up again
+        st["recorded"] = True
+        raise
     finally:
         record()
 

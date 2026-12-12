@@ -387,3 +387,15 @@ def test_start_after_pin_is_kept_while_the_attempt_runs(loop_env):
     loop_env.script(happy(), models=["b/m"] * 5)
     assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
     assert seen == ["a/m"] * 5 and "start_after" not in loop_env.t
+
+
+@pytest.mark.parametrize("exc", [SystemExit(143), KeyboardInterrupt()])
+def test_stopping_the_run_does_not_end_the_attempt(loop_env, exc):
+    loop_env.t["start_after"] = "a/m"
+
+    def stop(*a, **k):
+        raise exc
+    loop_env.ctx.llm.chat = stop
+    with pytest.raises(type(exc)):
+        run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    assert loop_env.t["start_after"] == "a/m" and not loop_env.t.get("history")

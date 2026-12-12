@@ -562,3 +562,13 @@ def test_ask_human_applies_a_hint_sent_as_an_answer_and_keeps_waiting(orch_env, 
     assert task(orch_env, "T04")["guidance"] == ["use renderRoutes"]
     assert ctx.state["answers"] == ["yes, one CSV per loan"]
     assert len(orch_env.llm.calls) == 2
+
+
+def test_plan_leaves_out_requirements_removed_before_planning(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state["requirements"] = [{"id": "R1", "text": "keep", "status": "unchanged"},
+                                 {"id": "R2", "text": "dropped", "status": "removed"}]
+    seen = []
+    monkeypatch.setattr(orchestrator, "_plan", lambda c, reqs, *a, **k: seen.append([r["id"] for r in reqs]) or [])
+    orchestrator.phase_plan(ctx, None)
+    assert seen == [["R1"]]

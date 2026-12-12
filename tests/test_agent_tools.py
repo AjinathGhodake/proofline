@@ -192,7 +192,7 @@ def test_run_refuses_more_shell_syntax(tb_red, c):
 
 @pytest.mark.parametrize("c", [
     "git diff --output=out.txt", "git log --output out.txt", "git diff --no-index /etc/passwd calc.py",
-    "tsc --noEmit --outFile x.js", "tsc --noEmit --outDir=../x", "git diff /etc/passwd", "git log ../x",
+    "tsc --noEmit --outFile x.js", "tsc --noEmit --outDir=../x", "git diff /etc/passwd", "git log ../x", "git log -o log_file=/tmp/x",
     "git diff --stat=/tmp/x",
 ])
 def test_run_refuses_path_escaping_flags(tb_red, c):
@@ -308,7 +308,9 @@ def test_git_folder_fence_catches_aliases_of_the_real_folder(tb_red):
 
 
 @pytest.mark.parametrize("c", ["tsc --noEmit --tsBuildInfoFile .git/config", "tsc --noEmit --outFile=.GIT/x",
-                               "tsc --noEmit --tsBuildInfoFile=.Git/hooks/post-commit", "git log -- .git./config"])
+                               "tsc --noEmit --tsBuildInfoFile=.Git/hooks/post-commit", "git log -- .git./config",
+                               "git log -o log_file=.git/x", "git log --override-ini=log_file=.GIT/x",
+                               "git log -o 'addopts=--log-file .git/x'"])
 def test_run_refuses_git_folder_arguments(tb_red, c):
     o = tb_red.run(Action("run", {"cmd": c}))
     assert not o.ok and ("off limits" in o.text or "is not allowed" in o.text), o.text

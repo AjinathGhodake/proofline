@@ -560,7 +560,7 @@ def phase_plan(ctx: Ctx, watcher):
     st = ctx.state
     ctx.ev.emit("phase.plan")
     ctx.beat("plan")
-    tasks = _assign_ids(ctx, _plan(ctx, st["requirements"]))
+    tasks = _assign_ids(ctx, _plan(ctx, [r for r in st["requirements"] if r.get("status") != "removed"]))
     st["tasks"] = tasks
     write_json(ctx.run_dir / "spec" / "tasks.json", tasks)
     ctx.ev.emit("plan.done", tasks=len(tasks), ids=[t["id"] for t in tasks])

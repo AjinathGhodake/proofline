@@ -367,12 +367,12 @@ class Toolbox:
         if pre is None:
             return self._bad("command not allowed; allowed prefixes: " + ", ".join(" ".join(c) for c in allowed))
         for tok in argv[len(pre):]:
-            val = tok.split("=", 1)[1] if tok.startswith("-") and "=" in tok else tok
+            vals = [tok, *re.split(r"[=:,\s]+", tok)]  # values nest: --flag=x, -o key=x, "addopts=--flag x"
             if tok.lower().startswith(_BAD_FLAGS):
                 return self._bad(f"{tok.split('=')[0]} is not allowed (it writes outside the fence or reads outside the repo)")
-            if val.startswith(("/", "~")) or ".." in Path(val).parts:
+            if any(v.startswith(("/", "~")) or ".." in Path(v).parts for v in vals):
                 return self._bad(f"argument {tok!r} must stay inside the repo (no absolute paths, no '..')")
-            if val and touches_git_dir(self.ctx.root, val):
+            if any(v and touches_git_dir(self.ctx.root, v) for v in vals):
                 return self._bad(f"argument {tok!r}: the .git folder is off limits")
         res = self.ctx.sh(shlex.join(argv), timeout=RUN_TIMEOUT_S)
         header = f"[run {shlex.join(argv)[:80]} exit {res.code}]"
