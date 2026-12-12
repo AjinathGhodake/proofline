@@ -33,6 +33,7 @@ DEFAULTS = {
         "timeout_s": 180,
         "temperature": 0.1,
         "max_tokens": 4096,
+        "min_max_tokens": 1024,
         "context_tokens": 32768,
         "retries": 4,
         "retries_before_fallback": 2,  # attempts on a model that has a fallback after it (429: none, moves on at once)

@@ -32,9 +32,15 @@ def ask_json(ctx, role: str, user: str, validate, tag: str, tries: int = 3, max_
     """Ask, salvage-parse, validate; feed the exact error back. Raises Invalid after `tries`."""
     msgs = [system(), {"role": "user", "content": user}]
     last = "no reply"
+    cap = int(ctx.cfg["models"]["max_tokens"])
+    start_after = None
     for i in range(tries):
         try:
-            rep = ctx.llm.chat(role, msgs, max_tokens=max_tokens, tag=f"{tag}-{i + 1}")
+            rep = ctx.llm.chat(role, msgs, max_tokens=max_tokens, tag=f"{tag}-{i + 1}", start_after=start_after)
+            if rep.truncated:  # cut off at the token limit: once more with a bigger budget, then on another model
+                rep = ctx.llm.chat(role, msgs, max_tokens=min((max_tokens or cap) * 2, cap), tag=f"{tag}-{i + 1}")
+                if rep.truncated:
+                    rep = ctx.llm.chat(role, msgs, max_tokens=max_tokens, tag=f"{tag}-{i + 1}", start_after=rep.model)
         except LLMError as e:
             last = str(e)
             ctx.ev.emit("llm.error", tag=tag, error=last[:300])
