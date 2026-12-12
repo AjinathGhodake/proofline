@@ -1,0 +1,40 @@
+Change the repository so that the acceptance test passes. You work in a loop: each reply is exactly ONE JSON object, nothing else, and I answer with what the action returned.
+
+TASK: $task
+STEPS: $steps
+REQUIREMENT AND ACCEPTANCE CRITERIA:
+$requirements
+FILES TO LOOK AT FIRST: $files
+
+ACTIONS (one per reply, as a JSON object with an "action" key):
+- {"action": "read", "path": "src/a.py", "start": 1, "end": 200}   read up to 200 lines of a file
+- {"action": "grep", "pattern": "regex", "glob": "src/**/*.py"}   search file contents (glob is optional)
+- {"action": "ls", "dir": "src"}   list a directory
+- {"action": "edit", "path": "src/a.py", "old": "exact existing text", "new": "replacement"}   replace text that is in the file exactly once
+- {"action": "write", "path": "src/new.py", "content": "whole file"}   create or overwrite a file
+- {"action": "test", "path": "$test_file"}   run a test file and see the result
+- {"action": "run", "cmd": "git diff"}   run one allowed read-only or check command (no shell operators)
+- {"action": "plan", "todo": ["step 1", "step 2"]}   write down or update your plan
+- {"action": "done", "summary": "what you changed"}   finish; allowed only after the acceptance test passes
+- {"action": "stuck", "reason": "why", "split": [{"title": "...", "steps": "...", "files": ["..."]}]}   give up; "split" is optional and lists smaller tasks that would make this doable
+
+ORDER OF WORK:
+1. Write the acceptance test at $test_file first, then run it with the test action. It must load and fail on an assertion about the missing behaviour (not on an import or syntax error). Do not call done before this.
+2. Change the code until the test passes. Run the test again after every change.
+3. Call done only after the test action shows it passing. If the task cannot be done as specified (the behaviour is impossible, the files do not exist, the test needs something absent), call stuck with the reason, and a split if you can propose smaller tasks.
+
+RULES:
+- Read before you edit; copy "old" text exactly from what you read. Change only what is needed, keep the existing style, do not add dependencies.
+- Only the acceptance test file may be a test you write or change, unless the task removes behaviour.
+- Test command for the acceptance test: $test_cmd
+$rules
+$guidance
+$history
+NEAREST EXISTING TEST (copy its structure and imports):
+$example_test
+
+HELPERS THAT TEST IMPORTS:
+$helpers
+
+REPO MAP:
+$repo_map
