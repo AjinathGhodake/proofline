@@ -475,3 +475,52 @@ def test_resume_adopts_a_corrected_freeze_time():
     st["phase"] = "done"
     st["hard_stop"] = 0
     assert adopt_config_freeze(ctx) is False  # a finished run is never reopened this way
+
+
+def test_probe_reports_action_protocol(tmp_path, capsys):
+    import argparse
+    import threading
+    from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+    import yaml
+    from proofline.cli import cmd_probe
+
+    def server(good):
+        class H(BaseHTTPRequestHandler):
+            def log_message(self, *a):
+                pass
+
+            def do_POST(self):
+                body = self.rfile.read(int(self.headers["Content-Length"])).decode()
+                if "ACTION PROBE" not in body:
+                    text = '{"ok": true, "n": 3}'
+                elif not good:
+                    text = "Sure, I will start by looking at calc.py."
+                elif "[read calc.py" in body:
+                    text = json.dumps({"action": "edit", "path": "calc.py", "old": "return a - b", "new": "return a + b"})
+                else:
+                    text = json.dumps({"action": "read", "path": "calc.py"})
+                out = json.dumps({"choices": [{"message": {"content": text}}],
+                                  "usage": {"prompt_tokens": 3, "completion_tokens": 1}}).encode()
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.end_headers()
+                self.wfile.write(out)
+        s = ThreadingHTTPServer(("127.0.0.1", 0), H)
+        threading.Thread(target=s.serve_forever, daemon=True).start()
+        return s
+    good, bad = server(True), server(False)
+    cfg = tmp_path / "proofline.yaml"
+    cfg.write_text(yaml.safe_dump({
+        "run": {"repo": str(tmp_path), "run_dir": str(tmp_path / "run")},
+        "models": {"endpoints": [{"name": "good", "base_url": f"http://127.0.0.1:{good.server_port}/v1"},
+                                 {"name": "bad", "base_url": f"http://127.0.0.1:{bad.server_port}/v1"}],
+                   "roles": {"plan": ["good/m", "bad/m"], "edit": ["good/m", "bad/m"]},
+                   "retries": 1, "timeout_s": 5}}))
+    assert cmd_probe(argparse.Namespace(config=str(cfg))) == 0
+    out = capsys.readouterr().out
+    rows = {r["model"]: r for r in (json.loads(l) for l in out.splitlines() if l.startswith("{"))}
+    assert rows["good/m"]["agent_loop"] is True
+    assert rows["bad/m"]["agent_loop"] is False
+    assert "not for the agent loop: bad/m" in out
+    good.shutdown()
+    bad.shutdown()
