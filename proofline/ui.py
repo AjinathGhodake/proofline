@@ -75,6 +75,9 @@ def _feed_text(kind: str, d: dict) -> str:
         "human.question": "Spec Writer asks a human to confirm its assumptions",
         "human.answer": "A human answered",
         "human.no_answer": "No answer: keeping the assumptions on purpose",
+        "human.message_routed": f"Dispatcher read a message as: {d.get('read_as', '')}",
+        "human.message_applied": f"Dispatcher acted on a message: {d.get('outcome', '')}",
+        "human.reply": f"Dispatcher replied: {str(d.get('text', ''))[:160]}",
         "final.gate": "Inspector: final gate on main",
         "run.finished": "Run finished, writing the report",
     }
@@ -204,6 +207,8 @@ class Snapshotter:
         self.by_worker: dict[str, dict] = {w[0]: {"tokens": 0, "calls": 0} for w in WORKERS}
         self.holds: dict[str, tuple[str, float]] = {}
         self.human = {"questions": 0, "interventions": 0, "pending": False, "question": []}
+        self.replies = deque(maxlen=10)
+        self.read_as = None  # (ts, text) of the latest routed message
         for ref in sum(((self.cfg.get("models") or {}).get("roles") or {}).values(), []):
             self._model(ref)
 
@@ -261,6 +266,10 @@ class Snapshotter:
                 self.human["pending"] = False
             if k in ("human.intervention", "human.answer"):
                 self.human["interventions"] += 1
+            if k == "human.reply":
+                self.replies.append({"ts": e.get("ts"), "text": redact(str(d.get("text") or ""))[:2000]})
+            elif k == "human.message_routed" and d.get("read_as"):
+                self.read_as = (float(e.get("ts") or 0), str(d["read_as"])[:300])
 
     def _recent(self, prefixes, now, within=60.0) -> bool:
         return any(e.get("kind", "").startswith(prefixes) and now - float(e.get("ts") or 0) < within
@@ -281,7 +290,7 @@ class Snapshotter:
         phase = st.get("phase") or "idle"
         tasks = [{"id": t.get("id"), "title": t.get("title", ""), "status": t.get("status", ""),
                   "attempts": t.get("attempts", 0), "req_ids": t.get("req_ids", []), **_task_details(t)}
-                 for t in st.get("tasks", []) if t.get("status") not in ("superseded", "skipped")]
+                 for t in st.get("tasks", []) if t.get("status") != "superseded"]
         running = next((t for t in tasks if t["status"] == "running"), None)
         hb_age = round(now - float(hb["ts"]), 1) if hb.get("ts") else None
         active = phase not in ("idle", "done")
@@ -307,6 +316,8 @@ class Snapshotter:
             status["browser"], doing["browser"] = "working", "clicking through the app"
         if any(c.get("status") == "applying" for c in st.get("crs", [])) or self._recent(("cr.noticed", "cr.detected"), now):
             status["dispatcher"], doing["dispatcher"] = "working", "taking in a new story"
+        elif self.read_as and now - self.read_as[0] < 300:
+            doing["dispatcher"] = f"read a message as: {self.read_as[1]}"
         elif active and self.cfg.get("cr", {}).get("gh_repo"):
             doing["dispatcher"] = "watching GitHub issues"
         if active:
@@ -351,11 +362,24 @@ class Snapshotter:
             "last_green": st.get("last_green_tag"),
             "crs": [{"id": c.get("id"), "status": c.get("status"), "source": c.get("source"), "green": bool(c.get("green_at"))}
                     for c in st.get("crs", [])],
+            "messages": _messages(st), "replies": list(reversed(self.replies)),
             "human": dict(self.human), "restarts": st.get("restarts", 0), "heartbeat_age": hb_age,
             "live": live, "workers": workers, "calls": list(reversed(self.calls)),
             "feed": [{"ts": e.get("ts"), "kind": e.get("kind", ""), "text": _feed_text(e.get("kind", ""), e.get("data") or {})}
                      for e in list(self.events)[-100:]][::-1],
         }
+
+
+def _messages(st: dict) -> list[dict]:
+    """The last 10 messages people sent, newest first: those already acted on and those read but waiting to apply."""
+    def row(m, outcome):
+        r = m.get("route") or {}
+        return {"key": str(m.get("key") or ""), "text": redact(str(m.get("text") or ""))[:1000],
+                "read_as": str(r.get("read_as") or ""), "kind": str(r.get("kind") or ""), "outcome": outcome,
+                "reply": redact(str(m.get("reply") or ""))[:2000], "at": m.get("arrived_at") or m.get("at")}
+    done = [row(m, str(m.get("outcome") or "")) for m in st.get("messages") or []]
+    waiting = [row(c, "") for c in st.get("cr_pending") or [] if c.get("source") == "inbox"]
+    return sorted(done + waiting, key=lambda m: float(m["at"] or 0), reverse=True)[:10]
 
 
 STALL_S = 180

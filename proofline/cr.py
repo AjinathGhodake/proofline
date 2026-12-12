@@ -12,6 +12,7 @@ import time
 import urllib.request
 from pathlib import Path
 
+from . import messages
 from .util import sha256_bytes
 
 TEXT_SUFFIX = {".md", ".txt", ".rst", ".markdown", ".json", ".yaml", ".yml", ""}
@@ -75,6 +76,19 @@ class CRWatcher(threading.Thread):
             self._persist()
             self.ctx.save()
         self.ctx.ev.emit("cr.detected", source=source, ref=ref, chars=len(text), hash=cr["hash"])
+        if source == "inbox":  # a person's message: read it now so they see how it was read; act between tasks
+            try:
+                r = messages.route(self.ctx, cr["text"])
+            except Exception as e:
+                r = messages.fallback_route(f"{type(e).__name__}: {e}")
+            with self.ctx.lock:
+                cr["route"] = r  # the same dict as in cr_pending
+                self.ctx.save()
+            if r.get("kind") == "question":  # changes no state: answered at once, never queued
+                ans = messages.answer_question(self.ctx, cr["text"])
+                messages.record(self.ctx, cr, r, "answered", ans)
+                self.ctx.save()
+                return
         self.q.put(cr)
 
     def _persist(self):

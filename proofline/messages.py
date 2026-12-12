@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import re
+import time
 
 from . import spec
 from .llm import LLMError
@@ -92,8 +93,7 @@ def route(ctx, text: str) -> dict:
         res = spec.ask_json(ctx, "plan", user, _validate, "route", max_tokens=800)
         res = normalize(res, ctx.state)
     except Exception as e:  # never raises: a message is never dropped
-        res = {"fallback_reason": f"{type(e).__name__}: {e}"[:200], "kind": "new_story", "targets": [], "command": None, "guidance": "", "read_as": _FALLBACK_READ_AS,
-               "confidence": "low", "fallback": True}
+        res = fallback_route(f"{type(e).__name__}: {e}")
     ctx.ev.emit("human.message_routed", **{k: res[k] for k in ("kind", "targets", "command", "read_as", "confidence", "fallback", "fallback_reason") if k in res})
     return res
 
@@ -137,3 +137,29 @@ def answer_question(ctx, text: str) -> str:
     extra = {"error": error} if error else {}
     ctx.ev.emit("human.reply", text=ans[:2000], **extra)
     return ans
+
+
+def fallback_route(error: str) -> dict:
+    """The reading used when the router itself could not run: a new story, as before routing existed."""
+    return {"fallback_reason": error[:200], "kind": "new_story", "targets": [], "command": None, "guidance": "",
+            "read_as": _FALLBACK_READ_AS, "confidence": "low", "fallback": True}
+
+
+def reply(ctx, text: str, about: str) -> None:
+    """A short reply to a person (e.g. why a command was not applied): REPLIES.md and the UI."""
+    path = ctx.run_dir / "REPLIES.md"
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    atomic_write(path, old + f"## {clock()} About: {about[:300]}\n\n{text}\n\n")
+    ctx.ev.emit("human.reply", text=text[:2000])
+
+
+def record(ctx, cr: dict, r: dict, outcome: str, reply_text: str = "") -> dict:
+    """Write down what a person sent, how it was read and what was done (state["messages"])."""
+    m = {"key": cr.get("key"), "text": str(cr.get("text") or "")[:4000], "route": r, "outcome": outcome,
+         "at": time.time(), "arrived_at": cr.get("arrived_at"), "source": cr.get("source")}
+    if reply_text:
+        m["reply"] = reply_text[:4000]
+    with ctx.lock:
+        ctx.state.setdefault("messages", []).append(m)
+        ctx.state["cr_pending"] = [c for c in ctx.state.get("cr_pending", []) if c.get("key") != cr.get("key")]
+    return m
