@@ -516,6 +516,7 @@ def phase_tasks(ctx: Ctx, watcher):
         if t["status"] == "running":
             ctx.git.reset_to(t.get("base") or st["last_green_sha"])
             t["status"] = "pending"
+            t["resuming"] = True
             ctx.ev.emit("task.resumed", task=t["id"])
     with ctx.lock:  # change requests detected or half-applied before a crash are applied again
         half = [c for c in st["crs"] if c.get("status") == "applying"]

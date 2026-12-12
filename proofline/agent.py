@@ -1,0 +1,230 @@
+"""One task as an agent loop: the model acts one JSON action at a time, code runs the tools and, on done, the gates."""
+from __future__ import annotations
+
+import json
+from dataclasses import dataclass
+from pathlib import Path
+
+from . import gates
+from .agent_context import compact, opening_message
+from .agent_tools import Observation, Toolbox, parse_action
+from .protocol import ParseError
+from .spec import system
+from .toolchain import is_test_path
+from .util import trim_output, write_json
+from .worker import TEST_CASE, _check_time, _finish, _green, _restore, env_hint, guess_test_file
+
+MAX_INVALID = 3
+GATE_OUT = 3000
+
+
+@dataclass
+class GateResult:
+    ok: bool
+    reason: str
+    feedback: str
+    summary: str = ""
+    full_checked: bool = False
+
+
+def _fail(reason: str, feedback: str) -> GateResult:
+    return GateResult(False, reason, feedback)
+
+
+def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
+    """Today's gates in today's order (see worker._run): syntax, anti-cheat, acceptance test cases kept, the acceptance
+    test green, the full suite against the baseline when it is due, lint."""
+    removal = t.get("kind") == "remove"
+    stale = list(ctx.state.get("stale_tests", []))
+    changed = [p for s, p in ctx.git.name_status(base) if s != "D"]
+    syn = gates.syntax_errors(ctx, changed)
+    if syn:
+        return _fail("syntax", "the change has syntax errors:\n" + "\n".join(syn[:10]))
+    allow = stale + [tb.test_file] + (ctx.stale_test_files(t) if removal else [])
+    if t.get("allow_test_edits") and not removal:
+        edited = [p for s, p in ctx.git.name_status(base) if s == "M" and is_test_path(p) and p != tb.test_file]
+        if edited:
+            t["updated_existing_tests"] = edited
+    problems = gates.anticheat(ctx, base, protected=None, allow_test_changes=allow, allow_test_delete=removal)
+    if problems:
+        return _fail("guard", "the change fails these checks:\n" + "\n".join(problems[:10]))
+    for p, old in tb.red_snapshot.items():
+        f = Path(ctx.root) / p
+        now = f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
+        old_n, new_n = len(TEST_CASE.findall(old)), len(TEST_CASE.findall(now))
+        if new_n < old_n:
+            return _fail("test cases dropped", f"{p} has fewer test cases than when it ran red ({old_n} -> {new_n}); "
+                                               "put the dropped cases back and make the code pass them")
+    test_res = None
+    if ctx.tc.get("test"):
+        if not (tb.red_seen or tb.already_green):
+            return _fail("no red test", f"the acceptance test {tb.test_file} has not run red yet: write it, run the test "
+                                        "action until it fails on an assertion, then change the code")
+        test_res = gates.run_tests(ctx, [tb.test_file])
+        if not _green(test_res, ctx.state.get("baseline", {}).get("failing", [])):
+            out = test_res.get("output", "")
+            return _fail("acceptance test red", f"the acceptance test still fails ({gates.summarize(test_res)}):\n"
+                         + trim_output(out, GATE_OUT) + env_hint(out))
+    full = gates.run_tests(ctx) if ctx.full_suite_now() else None
+    if full is not None:
+        reg = gates.regressions(ctx.state["baseline"], full, stale + (ctx.stale_test_files(t) if removal else []))
+        if reg:
+            return _fail("regression", "your change broke tests that passed before:\n" + "\n".join(reg[:15]) + "\n"
+                         + trim_output(full.get("output", ""), 2500))
+    ok, lint_out = gates.lint(ctx, changed)
+    if not ok:
+        if ctx.cfg["exec"]["lint_blocking"]:
+            return _fail("lint", "lint failed:\n" + lint_out[-2000:])
+        t.setdefault("notes", []).append("lint warnings (non-blocking)")
+    return GateResult(True, "", "", gates.summarize(full or test_res or {"skipped_run": True}), full is not None)
+
+
+def _already_satisfied(ctx, t: dict, base: str) -> tuple[str, GateResult]:
+    """The acceptance test was green before any code change: commit it alone, as worker._run does, unless it breaks
+    the full suite (then the model hears why)."""
+    full = gates.run_tests(ctx) if ctx.full_suite_now() else None
+    reg = gates.regressions(ctx.state["baseline"], full, ctx.state.get("stale_tests", [])) if full is not None else []
+    if reg:
+        return "", _fail("regression", "the acceptance test is green, but adding it broke tests that passed before:\n"
+                         + "\n".join(reg[:15]) + "\n" + trim_output(full.get("output", ""), 2500))
+    sha = ctx.git.commit_all(f"{t['id']} [{','.join(t['req_ids'])}] test: {t['title']} (already satisfied)")
+    if not sha:
+        return "", _fail("no change", "nothing to commit: write the acceptance test, run it, then call done")
+    return sha, GateResult(True, "", "", "already satisfied", full is not None)
+
+
+def _next_model(ctx, ref: str) -> str:
+    refs = list(ctx.llm.models_for("edit")) if hasattr(ctx.llm, "models_for") else []
+    return refs[(refs.index(ref) + 1) % len(refs)] if ref in refs else ""
+
+
+def _split(raw) -> list[dict]:
+    out = []
+    for s in raw if isinstance(raw, list) else []:
+        if isinstance(s, dict) and str(s.get("title") or "").strip():
+            files = s.get("files") if isinstance(s.get("files"), list) else []
+            out.append({"title": str(s["title"])[:120], "steps": str(s.get("steps") or "")[:800],
+                        "files": [str(f) for f in files][:10]})
+    return out
+
+
+def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
+    tid, attempt_no = t["id"], t.get("attempt_no", 1)
+    tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
+    max_steps = int(tcfg.get("max_steps", 30))
+    budget = int(int(mcfg["context_tokens"]) * 0.8) - int(mcfg["max_tokens"])
+    test_file = guess_test_file(ctx, t, t["files"])
+    t["test_file"] = test_file
+    existed = (Path(ctx.root) / test_file).exists()
+    t["attempts"] = t.get("attempts", 0) + 1
+    tb = Toolbox(ctx, t, base, test_file)
+    messages = [system(), {"role": "user", "content": opening_message(ctx, t, test_file)}]
+    tpath = Path(ctx.run_dir) / "transcripts" / f"{tid}-a{attempt_no}-loop.json"
+    pin = t.pop("start_after", None)
+    models: list[str] = []
+    st = {"step": 0, "last_gate": "", "recorded": False}
+    invalid = 0
+
+    def record():
+        if not st["recorded"]:
+            st["recorded"] = True
+            t.setdefault("history", []).append({"attempt_no": attempt_no, "models": list(models), "steps": st["step"],
+                                                "changed": list(tb.changed), "last_gate": st["last_gate"]})
+
+    def end(status: str, note: str, sha=None) -> str:
+        record()
+        return _finish(ctx, t, status, note, sha)
+
+    def commit_done(sha: str, g: GateResult, status: str, note: str) -> str:
+        t["test_result"] = g.summary
+        t["full_suite_checked"] = g.full_checked
+        t["tests_added"] = [test_file]
+        t["tests_created"] = [] if existed else [test_file]
+        return end(status, note, sha)
+
+    def logged(rep, action: str, args: str, ok: bool, chars: int):
+        ctx.ev.emit("agent.step", task=tid, step=st["step"], action=action, args=args, ok=ok, obs_chars=chars,
+                    model=rep.model, tokens=rep.prompt_tokens + rep.completion_tokens)
+        write_json(tpath, {"task": tid, "attempt_no": attempt_no, "test_file": test_file, "steps": st["step"],
+                           "models": models, "messages": messages})
+
+    try:
+        while st["step"] < max_steps:
+            step = st["step"]
+            _check_time(deadline)
+            ctx.beat(f"{tid} step {step + 1}")
+            rep = ctx.llm.chat("edit", compact(messages, budget), tag=f"{tid}-s{step}",
+                               cache_salt=f"{tid}:{attempt_no}:{step}", start_after=pin)
+            st["step"] = step + 1
+            if rep.model and rep.model not in models:
+                models.append(rep.model)
+            t["last_model"] = rep.model
+            messages.append({"role": "assistant", "content": rep.text})
+            action, args, a, why = "invalid", "", None, ""
+            if rep.truncated:
+                action = "truncated"
+            else:
+                try:
+                    a = parse_action(rep.text)
+                except ParseError as e:
+                    why = str(e)
+            if a is None:
+                invalid += 1
+                if rep.truncated:
+                    header = "[reply cut off]"
+                    text = (f"{header}\nYour reply was cut off at the length limit before the action was complete, so "
+                            "nothing ran. Send a smaller action: change a few lines with edit instead of rewriting a "
+                            "whole file, or write a big file in parts.")
+                else:
+                    header = "[invalid reply]"
+                    text = f"{header}\n{why}. Reply with one JSON action and nothing else."
+                if invalid >= MAX_INVALID:
+                    ctx.ev.emit("agent.model_switch", task=tid, **{"from": rep.model, "to": _next_model(ctx, rep.model)},
+                                why=f"{invalid} invalid replies in a row")
+                    pin, invalid = rep.model, 0
+                obs = Observation(text, ok=False, header=header)
+            else:
+                invalid = 0
+                action, args = a.name, json.dumps(a.args, ensure_ascii=False)[:200]
+                if a.name == "stuck":
+                    reason = str(a.args.get("reason") or "no reason given").strip()[:300]
+                    split = _split(a.args.get("split"))
+                    if split:
+                        t["split_proposal"] = split
+                    _restore(ctx, base, None)
+                    logged(rep, action, args, True, 0)
+                    return end("blocked", f"agent stuck: {reason}")
+                if a.name == "done":
+                    if tb.already_green and not [c for c in tb.changed if c != test_file]:
+                        sha, g = _already_satisfied(ctx, t, base)
+                        if g.ok:
+                            logged(rep, action, args, True, 0)
+                            return commit_done(sha, g, "already-satisfied",
+                                               "behaviour already present; acceptance test added")
+                    else:
+                        g = check_gates(ctx, t, base, tb)
+                        if g.ok:
+                            sha = ctx.git.commit_all(f"{tid} [{','.join(t['req_ids'])}] {t['title']} (tests: {g.summary})")
+                            if sha:
+                                logged(rep, action, args, True, 0)
+                                return commit_done(sha, g, "passed", f"agent: {st['step']} steps")
+                            g = _fail("no change", "your edits changed nothing; make the change the task asks for")
+                    st["last_gate"] = " ".join(f"{g.reason}: {g.feedback}".split())[:300]
+                    header = f"[done refused: {g.reason}]"
+                    obs = Observation(f"{header}\n{g.feedback}\nFix this, then call done again.", ok=False, header=header)
+                else:
+                    obs = tb.run(a)
+                    if not obs.ok and a.name in ("edit", "write", "run"):
+                        ctx.ev.emit("agent.refused", task=tid, action=a.name, why=obs.text.splitlines()[0][:300])
+                if a.note:
+                    obs.text += f"\n[note: {a.note}]"
+            if tb.todo and action != "plan":
+                obs.text += "\n[your plan]\n" + "\n".join(f"- {x}" for x in tb.todo)
+            messages.append({"role": "user", "content": obs.text})
+            logged(rep, action, args, obs.ok, len(obs.text))
+        _restore(ctx, base, None)
+        return end("blocked", f"step budget used up after {st['step']} steps: "
+                              f"{st['last_gate'] or 'no gate result recorded'}")
+    finally:
+        record()
+

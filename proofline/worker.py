@@ -384,12 +384,17 @@ def run_task(ctx, t: dict) -> str:
     start = time.time()
     deadline = min(start + float(cfg["max_minutes"]) * 60, ctx.final_gate_at())
     base = ctx.git.head()
+    if not t.pop("resuming", False):
+        t["attempt_no"] = t.get("attempt_no", 0) + 1
     t.update(status="running", base=base, started_at=start, attempts=t.get("attempts", 0))
     ctx.state["current_task"] = t["id"]
     ctx.save()
     ctx.ev.emit("task.start", task=t["id"], title=t["title"], reqs=t["req_ids"], files=t["files"] + t["new_files"])
     kws = keywords(t["title"] + " " + t["steps"])
     try:
+        if cfg.get("worker", "agent") == "agent":
+            from .agent import run_agent
+            return run_agent(ctx, t, base, deadline)
         return _run(ctx, t, base, kws, deadline)
     except TaskTimeout:
         _safe_restore(ctx, base)
@@ -481,6 +486,8 @@ def _safe_restore(ctx, base):
 def _finish(ctx, t, status, note="", commit=None):
     t["status"] = status
     t["finished_at"] = time.time()
+    if note.rstrip().endswith("last error:"):
+        note = note.rstrip() + " (none recorded; see the task transcript)"
     if note:
         t.setdefault("notes", []).append(note)
     if commit:

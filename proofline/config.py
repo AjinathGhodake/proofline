@@ -73,6 +73,8 @@ DEFAULTS = {
         "full_suite_max_s": 120,    # if baseline is slower than this, use every 3
         "diff_cap_lines": 800,
         "whole_file_max_lines": 150,
+        "worker": "agent",          # agent (one JSON action per turn, gates on done) | pipeline (the older fixed ladder)
+        "max_steps": 30,            # agent worker: model turns per task attempt
         "agent_commands": ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
                            "python -m py_compile"],   # extra command prefixes the agent's `run` action may use
     },
