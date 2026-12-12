@@ -312,3 +312,10 @@ def test_git_folder_fence_catches_aliases_of_the_real_folder(tb_red):
 def test_run_refuses_git_folder_arguments(tb_red, c):
     o = tb_red.run(Action("run", {"cmd": c}))
     assert not o.ok and ("off limits" in o.text or "is not allowed" in o.text), o.text
+
+
+@pytest.mark.parametrize("path", ["pkg", "pkg/", "x" * 300 + ".py"])
+def test_write_os_errors_become_observations(tb_red, path):
+    (Path(tb_red.ctx.root) / "pkg").mkdir()
+    o = tb_red.run(Action("write", {"path": path, "content": "x = 1\n"}))
+    assert not o.ok and "Error" in o.text, o.text

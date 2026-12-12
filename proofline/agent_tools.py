@@ -146,6 +146,8 @@ class Toolbox:
             return fn(a.args)
         except (KeyError, TypeError, ValueError) as e:
             return Observation(f"bad arguments for {a.name}: {type(e).__name__}: {e}", ok=False)
+        except OSError as e:  # a directory, a too-long name, ...; UnicodeError is a ValueError, caught above
+            return Observation(f"{a.name} failed: {type(e).__name__}: {e}", ok=False)
 
     @staticmethod
     def _bad(msg: str) -> Observation:
