@@ -1,0 +1,116 @@
+"""Read each human message for intent (story, task command, hint, answer, question) before anything acts on it."""
+from __future__ import annotations
+
+import re
+
+from . import spec
+from .llm import LLMError
+from .spec import Invalid
+from .util import atomic_write, clock
+
+KINDS = ("new_story", "change_story", "task_command", "hint", "answer", "question")
+COMMANDS = ("retry", "split", "skip")
+
+_FALLBACK_READ_AS = "I couldn't work out what you meant, so I took it as a new story."
+_UNSURE_HINT = "I wasn't sure; I treated this as a hint. Re-send it naming the task and what to do."
+_UNSURE_QUESTION = "I wasn't sure; I treated this as a question. Re-send it naming the task and what to do."
+
+
+def run_state(ctx) -> str:
+    st = ctx.state
+    lines = ["Requirements:"]
+    for r in st.get("requirements") or []:
+        lines.append(f"{r.get('id')}: {r.get('text')} | {r.get('status', '')}")
+    lines.append("Tasks:")
+    for t in st.get("tasks") or []:
+        notes = t.get("notes") or []
+        last = str(notes[-1] if isinstance(notes, list) else notes).replace("\n", " ")[:120] if notes else ""
+        lines.append(f"{t.get('id')}: {t.get('title')} | {t.get('status', '')} | {last}")
+    lines.append("Open assumptions:")
+    lines += [f"- {a}" for a in st.get("assumptions") or []] or ["- none"]
+    lines.append(f"Phase: {st.get('phase') or 'unknown'}")
+    lines.append(f"Current task: {st.get('current_task') or 'none'}")
+    return "\n".join(lines)
+
+
+def _validate(obj) -> dict:
+    if not isinstance(obj, dict):
+        raise Invalid("expected a JSON object")
+    kind = str(obj.get("kind") or "").strip().lower()
+    if kind not in KINDS:
+        raise Invalid(f"kind must be one of {', '.join(KINDS)}")
+    cmd = obj.get("command")
+    cmd = str(cmd).strip().lower() if cmd not in (None, "", "null") else None
+    if cmd is not None and cmd not in COMMANDS:
+        raise Invalid(f"command must be one of {', '.join(COMMANDS)} or null")
+    if kind == "task_command" and cmd is None:
+        raise Invalid("a task_command needs a command")
+    if kind != "task_command":
+        cmd = None
+    targets = obj.get("targets") or []
+    if not isinstance(targets, list):
+        raise Invalid("targets must be a list of ids")
+    conf = str(obj.get("confidence") or "high").strip().lower()
+    if conf not in ("high", "low"):
+        raise Invalid("confidence must be high or low")
+    return {"kind": kind, "targets": [str(t).strip().upper() for t in targets if str(t).strip()],
+            "command": cmd, "guidance": str(obj.get("guidance") or "").strip(),
+            "read_as": str(obj.get("read_as") or "").strip(), "confidence": conf, "fallback": False}
+
+
+def normalize(r: dict, state: dict) -> dict:
+    out = dict(r)
+    out.setdefault("fallback", False)
+    tasks = {t.get("id") for t in state.get("tasks") or []}
+    reqs = {q.get("id") for q in state.get("requirements") or []}
+    targets = list(out.get("targets") or [])
+    if out.get("kind") in ("task_command", "hint"):
+        if any(t not in tasks and (t not in reqs or out["kind"] == "task_command") for t in targets):
+            out["confidence"] = "low"
+        if out["kind"] == "task_command" and not targets:
+            out["confidence"] = "low"
+    if out.get("confidence") == "low" and out.get("kind") != "question":
+        known = any(t in tasks for t in targets)
+        out["kind"] = "hint" if known else "question"
+        out["command"] = None
+        out["read_as"] = (str(out.get("read_as") or "").rstrip() + " " + (_UNSURE_HINT if known else _UNSURE_QUESTION)).strip()
+    cur = state.get("current_task")
+    if cur and cur in targets and out.get("kind") != "question":
+        out["read_as"] = str(out.get("read_as") or "") + f" (will take effect when {cur} finishes)"
+    return out
+
+
+def route(ctx, text: str) -> dict:
+    try:
+        user = spec.prompt("route", state=run_state(ctx), message=text)
+        res = spec.ask_json(ctx, "plan", user, _validate, "route", max_tokens=800)
+        res = normalize(res, ctx.state)
+    except Exception:  # never raises: a message is never dropped
+        res = {"kind": "new_story", "targets": [], "command": None, "guidance": "", "read_as": _FALLBACK_READ_AS,
+               "confidence": "low", "fallback": True}
+    ctx.ev.emit("human.message_routed", **{k: res[k] for k in ("kind", "targets", "command", "read_as", "confidence", "fallback")})
+    return res
+
+
+def _latest_requirements(ctx) -> str:
+    files = list((ctx.run_dir / "spec").glob("requirements.v*.md"))
+    files = [f for f in files if re.fullmatch(r"requirements\.v\d+\.md", f.name)]
+    if not files:
+        return "(none yet)"
+    best = max(files, key=lambda f: int(re.findall(r"\d+", f.name)[0]))
+    return best.read_text(encoding="utf-8", errors="replace")
+
+
+def answer_question(ctx, text: str) -> str:
+    state = run_state(ctx)
+    try:
+        user = spec.prompt("reply", state=state, requirements=_latest_requirements(ctx), question=text)
+        rep = ctx.llm.chat("plan", [spec.system(), {"role": "user", "content": user}], max_tokens=1500, tag="reply")
+        ans = rep.text.strip() or "I have no answer to that."
+    except LLMError:
+        ans = "I couldn't answer right now; the current state is:\n\n" + state
+    path = ctx.run_dir / "REPLIES.md"
+    old = path.read_text(encoding="utf-8") if path.exists() else ""
+    atomic_write(path, old + f"## {clock()} Q: {text}\n\nA: {ans}\n\n")
+    ctx.ev.emit("human.reply", text=ans[:2000])
+    return ans
