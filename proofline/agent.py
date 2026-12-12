@@ -12,7 +12,7 @@ from .protocol import ParseError
 from .spec import system
 from .toolchain import is_test_path
 from .util import trim_output, write_json
-from .worker import TEST_CASE, _check_time, _finish, _green, _restore, env_hint, guess_test_file
+from .worker import TEST_CASE, _check_time, _finish, _green, _restore, commit_message, env_hint, guess_test_file
 
 MAX_INVALID = 3
 GATE_OUT = 3000
@@ -79,18 +79,30 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
     return GateResult(True, "", "", gates.summarize(full or test_res or {"skipped_run": True}), full is not None)
 
 
-def _already_satisfied(ctx, t: dict, base: str) -> tuple[str, GateResult]:
-    """The acceptance test was green before any code change: commit it alone, as worker._run does, unless it breaks
-    the full suite (then the model hears why)."""
+def _already_satisfied(ctx, t: dict, base: str, test_file: str) -> tuple[str, GateResult]:
+    """The acceptance test was green before any code change: commit it alone, as worker._run does, after the gates
+    that apply to a test-only change (syntax, anti-cheat, the test green again, the full suite when due)."""
+    syn = gates.syntax_errors(ctx, [test_file])
+    if syn:
+        return "", _fail("syntax", "the acceptance test has syntax errors:\n" + "\n".join(syn[:10]))
+    problems = gates.anticheat(ctx, base, protected=None,
+                               allow_test_changes=list(ctx.state.get("stale_tests", [])) + [test_file])
+    if problems:
+        return "", _fail("guard", "the change fails these checks:\n" + "\n".join(problems[:10]))
+    r = gates.run_tests(ctx, [test_file])
+    if not _green(r, ctx.state.get("baseline", {}).get("failing", [])):
+        out = r.get("output", "")
+        return "", _fail("acceptance test red", f"the acceptance test fails now ({gates.summarize(r)}):\n"
+                         + trim_output(out, GATE_OUT) + env_hint(out))
     full = gates.run_tests(ctx) if ctx.full_suite_now() else None
     reg = gates.regressions(ctx.state["baseline"], full, ctx.state.get("stale_tests", [])) if full is not None else []
     if reg:
         return "", _fail("regression", "the acceptance test is green, but adding it broke tests that passed before:\n"
                          + "\n".join(reg[:15]) + "\n" + trim_output(full.get("output", ""), 2500))
-    sha = ctx.git.commit_all(f"{t['id']} [{','.join(t['req_ids'])}] test: {t['title']} (already satisfied)")
+    sha = ctx.git.commit_all(commit_message(t, already=True))
     if not sha:
         return "", _fail("no change", "nothing to commit: write the acceptance test, run it, then call done")
-    return sha, GateResult(True, "", "", "already satisfied", full is not None)
+    return sha, GateResult(True, "", "", gates.summarize(full or r), full is not None)
 
 
 def _next_model(ctx, ref: str) -> str:
@@ -196,7 +208,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                     return end("blocked", f"agent stuck: {reason}")
                 if a.name == "done":
                     if tb.already_green and not [c for c in tb.changed if c != test_file]:
-                        sha, g = _already_satisfied(ctx, t, base)
+                        sha, g = _already_satisfied(ctx, t, base, test_file)
                         if g.ok:
                             logged(rep, action, args, True, 0)
                             return commit_done(sha, g, "already-satisfied",
@@ -204,7 +216,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                     else:
                         g = check_gates(ctx, t, base, tb)
                         if g.ok:
-                            sha = ctx.git.commit_all(f"{tid} [{','.join(t['req_ids'])}] {t['title']} (tests: {g.summary})")
+                            sha = ctx.git.commit_all(commit_message(t, g.summary))
                             if sha:
                                 logged(rep, action, args, True, 0)
                                 return commit_done(sha, g, "passed", f"agent: {st['step']} steps")

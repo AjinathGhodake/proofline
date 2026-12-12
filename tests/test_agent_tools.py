@@ -262,3 +262,13 @@ def test_grep_honours_glob_and_fences(tb):
     assert "tests/test_calc.py" in o.text and "\ncalc.py:" not in o.text
     o = tb.run(Action("grep", {"pattern": "add", "path": "../x"}))
     assert not o.ok
+
+
+def test_rewriting_the_acceptance_test_clears_already_green(tb):
+    tb.run(Action("write", {"path": tb.test_file, "content": ADD_TEST}))
+    tb.run(Action("test", {}))
+    assert tb.already_green
+    tb.run(Action("write", {"path": tb.test_file, "content": SUB_TEST}))
+    assert not tb.already_green
+    tb.run(Action("test", {}))
+    assert tb.red_seen and not tb.already_green

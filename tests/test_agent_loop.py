@@ -205,6 +205,25 @@ def test_already_satisfied_commits_test_only(loop_env):
     assert loop_env.ctx.git("show", "--name-only", "--format=", "HEAD").split() == ["tests/test_sub.py"]
 
 
+def test_already_green_test_rewritten_to_fail_is_not_committed(loop_env):
+    loop_env.ctx.cfg["tasks"]["max_steps"] = 4
+    loop_env.ctx.full_suite_now = lambda: False   # no full suite run to catch it by accident
+    loop_env.script([write_test_action(ADD_TEST), run_test(), write_test_action(SUB_TEST), done()])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "blocked"
+    assert "already satisfied" not in "\n".join(loop_env.git_log())
+    last = loop_env.observations()[-1]
+    assert last.startswith("[done refused:") and "acceptance test" in last
+
+
+@pytest.mark.parametrize("content, reason", [(SUB_TEST, "acceptance test red"), ("def test_x(:\n", "syntax")])
+def test_already_satisfied_reruns_gates_before_commit(loop_env, content, reason):
+    from proofline.agent import _already_satisfied
+    (loop_env.repo / "tests" / "test_sub.py").write_text(content)
+    sha, g = _already_satisfied(loop_env.ctx, loop_env.t, loop_env.base, "tests/test_sub.py")
+    assert not sha and not g.ok and g.reason == reason
+    assert loop_env.ctx.git.head() == loop_env.base
+
+
 def test_stuck_records_split_proposal(loop_env):
     loop_env.script([write_test_action(SUB_TEST),
                      stuck("too big", split=[{"title": "A", "steps": "a", "files": ["calc.py"]}])])

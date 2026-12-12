@@ -206,6 +206,8 @@ class Toolbox:
         f.write_text(content, encoding="utf-8")
         if p not in self.changed:
             self.changed.append(p)
+        if p == self.test_file:
+            self.already_green = False  # a changed acceptance test is classified again by its next run
         header = f"[{verb} {p} {len(content.splitlines())} lines]"
         return Observation(header, header=header)
 
