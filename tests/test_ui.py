@@ -146,3 +146,43 @@ def test_incremental_calls(tmp_path):
         f.write('{"model": "event/q", "tag": "torn')  # a line still being written
     t = s.build()["totals"]
     assert t["calls"] == 5 and t["in_tokens"] == 3010
+
+
+# ---------- server ----------
+import urllib.error  # noqa: E402
+import urllib.request  # noqa: E402
+
+
+def test_server_routes(tmp_path):
+    (tmp_path / "factory.yaml").write_text("secret: llm_SECRET123\n")
+    srv = ui.make_server(_run(tmp_path), host="127.0.0.1", port=0)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{srv.server_port}"
+    try:
+        with urllib.request.urlopen(base + "/") as r:
+            assert r.status == 200 and "text/html" in r.headers["Content-Type"]
+            assert b"Proofline" in r.read()
+        with urllib.request.urlopen(base + "/api/snapshot") as r:
+            assert r.headers["Cache-Control"] == "no-store"
+            assert json.loads(r.read())["phase"] == "tasks"
+        for bad in ("/../factory.yaml", "/factory.yaml", "/state.json", "/x"):
+            try:
+                urllib.request.urlopen(base + bad)
+                raise AssertionError(bad + " must be 404")
+            except urllib.error.HTTPError as e:
+                assert e.code == 404
+    finally:
+        srv.shutdown()
+
+
+def test_cli_ui_defaults_to_localhost():
+    from proofline import cli
+    import argparse
+    seen = {}
+    real = ui.serve
+    ui.serve = lambda cfg, host, port: seen.update(host=host, port=port)
+    try:
+        cli.cmd_ui(argparse.Namespace(config="factory.example.yaml", host="127.0.0.1", port=8790))
+    finally:
+        ui.serve = real
+    assert seen == {"host": "127.0.0.1", "port": 8790}
