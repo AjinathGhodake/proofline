@@ -128,3 +128,8 @@ def test_nearest_test_root_layout_sees_top_level_tests(tmp_path):
     _write(tmp_path, "tests/test_x.py", "from proofline import x\n")
     _git(tmp_path)
     assert nearest_test(Ctx(tmp_path), "proofline/x.py")[0] == "tests/test_x.py"
+
+
+def test_opening_message_shows_retry_context(ctx_stub):
+    t = task(retry_context="This task was tried before and did not pass. What went wrong last time: zebra broke.")
+    assert "zebra broke" in opening_message(ctx_stub, t, "tests/test_sub_t01.py")

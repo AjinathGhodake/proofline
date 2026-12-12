@@ -114,8 +114,10 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
     hist = t.get("history") or []
     history = ("\nEARLIER ATTEMPTS AT THIS TASK (do not repeat what failed):\n" + "\n".join(
         f"- attempt {h.get('attempt_no')}: models {', '.join(h.get('models') or [])}; {h.get('steps', 0)} steps; "
-        f"changed {', '.join(h.get('changed') or []) or 'nothing'}; ended: {h.get('last_gate') or 'no result'}"
+        f"changed {', '.join(h.get('changed') or []) or 'nothing'}; ended: {h.get('ended') or h.get('last_gate') or 'no result'}"
         for h in hist) + "\n") if hist else ""
+    if t.get("retry_context"):
+        history += "\nRETRY: " + t["retry_context"] + "\n"
     return prompt("agent", task=t.get("title", ""), steps=t.get("steps", ""), requirements=reqs,
                   files=", ".join(files) or "(none named; use grep and ls)", test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,

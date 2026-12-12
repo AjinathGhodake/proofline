@@ -8,11 +8,12 @@ from pathlib import Path
 from . import gates
 from .agent_context import compact, opening_message
 from .agent_tools import Observation, Toolbox, parse_action
+from .llm import DeadlineHit, LLMError
 from .protocol import ParseError
 from .spec import system
 from .toolchain import is_test_path
 from .util import trim_output, write_json
-from .worker import TEST_CASE, _check_time, _finish, _green, _restore, commit_message, env_hint, guess_test_file
+from .worker import TEST_CASE, TaskTimeout, _check_time, _finish, _green, _restore, commit_message, env_hint, guess_test_file
 
 MAX_INVALID = 3
 GATE_OUT = 3000
@@ -120,6 +121,17 @@ def _split(raw) -> list[dict]:
     return out
 
 
+def _cut_short(e: Exception) -> str:
+    """Why an exception ended the attempt, in the words run_task's notes use."""
+    if isinstance(e, TaskTimeout):
+        return "task time budget used up"
+    if isinstance(e, DeadlineHit):
+        return "run deadline reached"
+    if isinstance(e, LLMError):
+        return f"model unavailable: {e}"[:300]
+    return f"internal error: {type(e).__name__}: {e}"[:300]
+
+
 def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     tid, attempt_no = t["id"], t.get("attempt_no", 1)
     tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
@@ -134,16 +146,18 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     tpath = Path(ctx.run_dir) / "transcripts" / f"{tid}-a{attempt_no}-loop.json"
     pin = t.pop("start_after", None)
     models: list[str] = []
-    st = {"step": 0, "last_gate": "", "recorded": False}
+    st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False}
     invalid = 0
 
     def record():
         if not st["recorded"]:
             st["recorded"] = True
             t.setdefault("history", []).append({"attempt_no": attempt_no, "models": list(models), "steps": st["step"],
-                                                "changed": list(tb.changed), "last_gate": st["last_gate"]})
+                                                "changed": list(tb.changed), "last_gate": st["last_gate"],
+                                                "ended": st["ended"] or st["last_gate"]})
 
     def end(status: str, note: str, sha=None) -> str:
+        st["ended"] = st["ended"] or note
         record()
         return _finish(ctx, t, status, note, sha)
 
@@ -230,13 +244,20 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                         ctx.ev.emit("agent.refused", task=tid, action=a.name, why=obs.text.splitlines()[0][:300])
                 if a.note:
                     obs.text += f"\n[note: {a.note}]"
+            if not obs.ok:
+                st["last_fail"] = " ".join(" ".join(obs.text.splitlines()[:3]).split())[:300]
             if tb.todo and action != "plan":
                 obs.text += "\n[your plan]\n" + "\n".join(f"- {x}" for x in tb.todo)
             messages.append({"role": "user", "content": obs.text})
             logged(rep, action, args, obs.ok, len(obs.text))
         _restore(ctx, base, None)
+        st["ended"] = (f"step budget used up after {st['step']} steps; last failure: "
+                       f"{st['last_fail'] or st['last_gate'] or 'none recorded'}")
         return end("blocked", f"step budget used up after {st['step']} steps: "
                               f"{st['last_gate'] or 'no gate result recorded'}")
+    except Exception as e:
+        st["ended"] = st["ended"] or _cut_short(e)
+        raise
     finally:
         record()
 

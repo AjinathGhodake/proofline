@@ -316,3 +316,53 @@ def test_finish_never_writes_an_empty_last_error(loop_env):
 
 def test_defaults():
     assert DEFAULTS["tasks"]["worker"] == "agent" and DEFAULTS["tasks"]["max_steps"] == 30
+
+
+# -- why the previous attempt ended reaches the next one
+
+
+def _second_opening(env):
+    from proofline.orchestrator import requeue_for_retry
+    requeue_for_retry(env.t, human=False)
+    env.t["attempt_no"] = 2
+    n = len(env.calls)
+    env.script(happy())
+    assert run_agent(env.ctx, env.t, env.base, far_future()) == "passed"
+    return env.calls[n]["messages"][1]["content"]
+
+
+def test_retry_after_stuck_names_the_stuck_reason(loop_env):
+    loop_env.script([write_test_action(SUB_TEST), stuck("needs the zebra migration first")])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "blocked"
+    assert "zebra migration" in loop_env.t["history"][-1]["ended"]
+    loop_env.t["notes"] = []  # the reason must come from the history, not only from the notes
+    msg = _second_opening(loop_env)
+    assert "zebra migration" in msg and "no result" not in msg
+
+
+def test_retry_after_step_budget_names_the_last_failure(loop_env):
+    loop_env.ctx.cfg["tasks"]["max_steps"] = 3
+    loop_env.script([write_test_action(SUB_TEST), run_test(),
+                     act(action="edit", path="calc.py", old="def zebra():\n", new="x")])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "blocked"
+    ended = loop_env.t["history"][-1]["ended"]
+    assert "step budget used up" in ended and "was not found" in ended
+    loop_env.ctx.cfg["tasks"]["max_steps"] = 30
+    loop_env.t["notes"] = []
+    msg = _second_opening(loop_env)
+    assert "step budget used up" in msg and "was not found" in msg
+
+
+@pytest.mark.parametrize("exc, why", [("timeout", "task time budget used up"), ("deadline", "run deadline reached"),
+                                      ("llm", "model unavailable")])
+def test_history_records_why_an_attempt_was_cut_short(loop_env, exc, why):
+    from proofline.llm import DeadlineHit, LLMError
+    from proofline.worker import TaskTimeout
+    err = {"timeout": TaskTimeout(), "deadline": DeadlineHit("hard stop"), "llm": LLMError("all endpoints down")}[exc]
+
+    def boom(*a, **k):
+        raise err
+    loop_env.ctx.llm.chat = boom
+    with pytest.raises(type(err)):
+        run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    assert why in loop_env.t["history"][-1]["ended"]
