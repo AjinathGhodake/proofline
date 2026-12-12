@@ -65,7 +65,7 @@ DEFAULTS = {
     },
     "tasks": {
         "max_attempts": 3,
-        "retry_blocked": 3,         # when the queue is empty and time is left, each blocked task is retried up to N times
+        "retry_blocked": 2,         # when the queue is empty and time is left, each blocked task is retried up to N times
         "review_tests": True,       # let the model correct its own contradictory acceptance test (once, guarded)
         "max_minutes": 12,
         "max_tasks": 12,

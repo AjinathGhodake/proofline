@@ -281,7 +281,7 @@ class Snapshotter:
         phase = st.get("phase") or "idle"
         tasks = [{"id": t.get("id"), "title": t.get("title", ""), "status": t.get("status", ""),
                   "attempts": t.get("attempts", 0), "req_ids": t.get("req_ids", []), **_task_details(t)}
-                 for t in st.get("tasks", []) if t.get("status") != "superseded"]
+                 for t in st.get("tasks", []) if t.get("status") not in ("superseded", "skipped")]
         running = next((t for t in tasks if t["status"] == "running"), None)
         hb_age = round(now - float(hb["ts"]), 1) if hb.get("ts") else None
         active = phase not in ("idle", "done")
@@ -904,6 +904,7 @@ class Control:
                 if t.get("status") in self.FAILED and t.get("id") in ids:
                     why = " | ".join(str(n) for n in (t.get("notes") or [])[-2:])[:900]
                     t.update(status="pending", attempts=0, not_before=0, retries=t.get("retries", 0),
+                             human_retries=t.get("human_retries", 0) + 1,
                              retry_context=f"This task was tried before and did not pass. What went wrong last time: "
                                            f"{why}. Do not repeat that approach; read the current code again, it may "
                                            "have changed.")

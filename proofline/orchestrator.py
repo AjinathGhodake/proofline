@@ -2,6 +2,7 @@
 Phases: baseline -> spec -> plan -> tasks (+ change requests) -> final -> report -> done. Resumable."""
 from __future__ import annotations
 
+import json
 import os
 import signal
 import sys
@@ -311,23 +312,70 @@ def ask_human(ctx: Ctx):
 
 
 def requeue_blocked(ctx) -> bool:
-    """The queue is empty and there is time left: give each blocked task one more try. The retry starts from the
-    current main (which may now have packages, fixes or answers it lacked) and is told why the last try failed."""
+    """The queue is empty and there is time left: retry each blocked task with a different approach. The first
+    automatic retry starts on the next model after the one that answered last; the second splits the task into
+    smaller chained sub-tasks. Human retries are counted apart and never use these up."""
     st = ctx.state
-    limit = int(ctx.cfg["tasks"].get("retry_blocked", 1))
+    limit = int(ctx.cfg["tasks"].get("retry_blocked", 2))
     need = float(ctx.cfg["tasks"].get("max_minutes", 12)) * 60 * 0.5
     if limit <= 0 or ctx.stop_new_at() - time.time() < need:
         return False
-    again = [t for t in st["tasks"] if t["status"] == "blocked" and t.get("retries", 0) < limit]
+    again = [t for t in st["tasks"] if t["status"] == "blocked" and t.get("auto_retries", 0) < limit]
+    changed = False
     for t in again:
         why = " | ".join((t.get("notes") or [])[-2:])[:900]
-        t.update(status="pending", retries=t.get("retries", 0) + 1, not_before=0,
-                 retry_context=f"This task was tried before and did not pass. What went wrong last time: {why}. "
-                               "Do not repeat that approach; read the current code again, it may have changed.")
-        ctx.ev.emit("task.retry", task=t["id"], retry=t["retries"], why=why[:300])
+        n = t.get("auto_retries", 0)
+        t["auto_retries"] = n + 1
+        if n == 0:
+            t.update(status="pending", retries=t.get("retries", 0) + 1, not_before=0, start_after=t.get("last_model"),
+                     retry_context=f"This task was tried before and did not pass. What went wrong last time: {why}. "
+                                   "Do not repeat that approach; read the current code again, it may have changed.")
+            ctx.ev.emit("task.retry", task=t["id"], retry=t["retries"], why=why[:300])
+            changed = True
+            continue
+        try:
+            split_task(ctx, t, proposal=t.get("split_proposal"))
+            changed = True
+        except Exception as e:  # the planner failed: the task stays blocked, and this attempt is used up
+            ctx.ev.emit("task.split_failed", task=t["id"], error=str(e)[:300])
     if again:
         ctx.save()
-    return bool(again)
+    return changed
+
+
+def split_task(ctx, t: dict, guidance: str = "", proposal: list[dict] | None = None) -> list[str]:
+    """Replace a task that keeps failing with 2-3 smaller sub-tasks for the same requirements, chained in order.
+    The model's own split proposal (if it made one) is only a starting point: the planner still validates it."""
+    st = ctx.state
+    reqs = [r for r in st.get("requirements", []) if r["id"] in set(t.get("req_ids") or [])] or st.get("requirements", [])
+    last = (t.get("history") or [{}])[-1]
+    lines = [f"\nCONTEXT: the task below failed repeatedly as one piece. Split it into 2-3 smaller tasks for the same "
+             f"requirements, in the order they should be done.",
+             f"Original task: {t.get('title', '')}",
+             f"Original steps: {t.get('steps', '')}",
+             f"Original files: {', '.join(list(t.get('files') or []) + list(t.get('new_files') or [])) or '(none)'}",
+             f"Last attempt: {json.dumps(last, default=str)[:1200]}"]
+    if guidance:
+        lines.append(f"Guidance: {guidance}")
+    if proposal:
+        lines.append("A suggested split from the failed attempt (a starting point; keep only what is sound): "
+                     + json.dumps(proposal, default=str)[:1500])
+    subs = _assign_ids(ctx, _plan(ctx, reqs, extra="\n".join(lines) + "\n", max_tasks=3)[:3], kind=t.get("kind", "build"))
+    for i, s in enumerate(subs):
+        s["req_ids"] = list(t.get("req_ids") or s["req_ids"])
+        s["deps"] = [subs[i - 1]["id"]] if i else []
+        for k in ("allow_test_edits", "cr_version"):
+            if t.get(k) is not None:
+                s[k] = t[k]
+    ids = [s["id"] for s in subs]
+    first_pending = next((i for i, x in enumerate(st["tasks"]) if x["status"] == "pending"), len(st["tasks"]))
+    st["tasks"][first_pending:first_pending] = subs
+    t["status"] = "superseded"
+    t["superseded_by"] = ids
+    write_json(ctx.run_dir / "spec" / "tasks.json", st["tasks"])
+    ctx.save()
+    ctx.ev.emit("task.split", task=t["id"], into=ids, why=" | ".join((t.get("notes") or [])[-2:])[:300])
+    return ids
 
 
 def absorb_late_answer(ctx) -> bool:
@@ -632,7 +680,7 @@ def phase_report(ctx: Ctx, watcher=None):
     st = ctx.state
     st["finished_at"] = time.time()
     done = sum(1 for t in st["tasks"] if t["status"] in DONE_STATES)
-    ctx.ev.emit("run.finished", tasks_done=done, tasks=len([t for t in st["tasks"] if t["status"] != "superseded"]),
+    ctx.ev.emit("run.finished", tasks_done=done, tasks=len([t for t in st["tasks"] if t["status"] not in ("superseded", "skipped")]),
                 crs_applied=sum(1 for c in st["crs"] if c.get("status") == "applied"))
     ctx.save()
     r = write_pack(ctx, st.get("final"))

@@ -55,7 +55,7 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
         bm["avg_latency_s"] = round(bm["latency"] / bm["ok"], 1) if bm["ok"] else None
         del bm["latency"]
     tasks = st.get("tasks", [])
-    live = [t for t in tasks if t["status"] not in ("superseded", "stale")]
+    live = [t for t in tasks if t["status"] not in ("superseded", "skipped", "stale")]
     done = [t for t in live if t["status"] in ("passed", "already-satisfied")]
     crs = st.get("crs", [])
     base = st.get("baseline") or {}
