@@ -26,6 +26,9 @@ def _cfg(cfg: dict) -> dict:
     return (cfg.get("report") or {}).get("floor") or {}
 
 
+USER_AGENT = "proofline-factory/1.0"
+
+
 def _token(f: dict) -> str:
     """The team token: env var token_env (default FACTORY_TOKEN), else token_file (a 0600 file), else token."""
     t = os.environ.get(f.get("token_env") or "FACTORY_TOKEN")
@@ -52,7 +55,8 @@ def post(cfg: dict, event: dict) -> int | None:
             return None
         body = json.dumps(event, ensure_ascii=False).encode("utf-8")[:32000]
         req = urllib.request.Request(url, data=body, method="POST", headers={
-            "Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+            "Authorization": f"Bearer {token}", "Content-Type": "application/json",
+            "User-Agent": USER_AGENT})  # some fronts refuse Python's default agent with 403
         with urllib.request.urlopen(req, timeout=5) as r:
             return r.status
     except urllib.error.HTTPError as e:
