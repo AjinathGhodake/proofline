@@ -149,7 +149,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
     <div class="panel scroll"><table><thead><tr><th>Model</th><th>State</th><th>Calls</th><th>Tokens</th><th>Speed</th></tr></thead><tbody id="models"></tbody></table></div>
     <h2>Floor log</h2>
     <div class="panel"><ul id="feed"></ul></div>
-    <p class="foot">Read-only view of the run directory, refreshed every second. Checkpoint: <span id="green" class="num">none yet</span> · restarts <span id="restarts" class="num">0</span> · heartbeat <span id="hb" class="num">-</span></p>
+    <p class="foot">Live view of the run directory, refreshed every second; the control room above is the only thing that acts. Checkpoint: <span id="green" class="num">none yet</span> · restarts <span id="restarts" class="num">0</span> · heartbeat <span id="hb" class="num">-</span></p>
   </section>
 </main>
 
@@ -372,6 +372,8 @@ function renderControl(c, human) {
   $('c-lamp').className = 'lamp ' + (c.running ? 'ok' : '');
   $('c-state').textContent = c.running ? 'factory running since ' + clock(c.since) : 'factory stopped';
   $('b-start').disabled = c.running;
+  $('f-stop').disabled = c.running; $('b-story').disabled = !c.running;
+  $('b-story').title = c.running ? '' : 'Start the factory first';
   $('b-start').textContent = c.running ? '● Running' : (lastCtl && lastCtl.since ? '▶ Restart factory' : '▶ Start factory');
   if (c.running) lastCtl = c;
   $('b-clone').textContent = su.cloned ? 'Cloned ✓' : 'Clone repo';

@@ -1,5 +1,6 @@
 """The factory UI: live progress while a reply streams, the snapshot, and the read-only server."""
 import json
+import os
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -223,10 +224,10 @@ EXAMPLE = Path(__file__).resolve().parent.parent / "factory.example.yaml"
 
 def test_set_yaml_values_keeps_the_rest():
     text = EXAMPLE.read_text()
-    out = ui.set_yaml_values(text, {("run", "hard_stop"): "15:45", ("cr", "gh_repo"): "acme/voyages",
+    out = ui.set_yaml_values(text, {("run", "hard_stop"): "15:45", ("cr", "gh_repo"): "acme/library",
                                     ("report", "floor", "url"): "http://10.0.0.5:8787/v1/events"})
     d = yaml.safe_load(out)
-    assert d["run"]["hard_stop"] == "15:45" and d["cr"]["gh_repo"] == "acme/voyages"
+    assert d["run"]["hard_stop"] == "15:45" and d["cr"]["gh_repo"] == "acme/library"
     assert d["report"]["floor"]["url"] == "http://10.0.0.5:8787/v1/events"
     assert d["models"] == yaml.safe_load(text)["models"] and d["browser"]["url"] == yaml.safe_load(text)["browser"]["url"]
     assert "# Any OpenAI-compatible endpoint works" in out and len(out.splitlines()) == len(text.splitlines())
@@ -266,15 +267,15 @@ def test_post_needs_page_header_and_local_host(tmp_path):
 def test_setup_writes_brief_and_config(tmp_path):
     cfg, srv, base = _control_env(tmp_path)
     try:
-        code, res = _post(base, "/api/setup", {"brief": "Build the tank planner.\n- R1 ...", "gh_repo": "acme/voyages",
+        code, res = _post(base, "/api/setup", {"brief": "Build the loan tracker.\n- R1 ...", "gh_repo": "acme/library",
                                               "hard_stop": "15:45", "floor_url": "http://10.0.0.5:8787/v1/events"})
         assert code == 200, res
-        assert (tmp_path / "BRIEF.md").read_text().startswith("Build the tank planner.")
+        assert (tmp_path / "BRIEF.md").read_text().startswith("Build the loan tracker.")
         d = yaml.safe_load((tmp_path / "factory.yaml").read_text())
-        assert (d["cr"]["gh_repo"], d["run"]["hard_stop"]) == ("acme/voyages", "15:45")
+        assert (d["cr"]["gh_repo"], d["run"]["hard_stop"]) == ("acme/library", "15:45")
         with urllib.request.urlopen(base + "/api/snapshot") as r:
             setup = json.loads(r.read())["control"]["setup"]
-        assert setup["gh_repo"] == "acme/voyages" and setup["brief_chars"] > 10 and setup["cloned"] is False
+        assert setup["gh_repo"] == "acme/library" and setup["brief_chars"] > 10 and setup["cloned"] is False
         assert _post(base, "/api/setup", {"gh_repo": "bad repo; rm -rf /"})[0] == 400
     finally:
         srv.shutdown()
@@ -282,14 +283,15 @@ def test_setup_writes_brief_and_config(tmp_path):
 
 def test_answer_and_story(tmp_path):
     cfg, srv, base = _control_env(tmp_path)
+    srv.control.is_running = lambda: True
     try:
-        assert _post(base, "/api/answer", {"text": "Yes, CSV export is per voyage."})[0] == 200
-        assert (tmp_path / "run" / "ANSWER.txt").read_text() == "Yes, CSV export is per voyage."
+        assert _post(base, "/api/answer", {"text": "Yes, CSV export is per loan."})[0] == 200
+        assert (tmp_path / "run" / "ANSWER.txt").read_text() == "Yes, CSV export is per loan."
         kinds = [json.loads(x)["kind"] for x in (tmp_path / "run" / "events.jsonl").read_text().splitlines()]
         assert "human.answer" in kinds
-        assert _post(base, "/api/story", {"text": "As a planner I can archive a voyage."})[0] == 200
+        assert _post(base, "/api/story", {"text": "As a librarian I can archive a loan."})[0] == 200
         files = list((tmp_path / "inbox").iterdir())
-        assert len(files) == 1 and "archive a voyage" in files[0].read_text()
+        assert len(files) == 1 and "archive a loan" in files[0].read_text()
         assert _post(base, "/api/answer", {"text": "  "})[0] == 400
     finally:
         srv.shutdown()
@@ -317,18 +319,19 @@ def test_start_runs_once_and_needs_brief_and_repo(tmp_path):
 def test_pending_question_text_in_snapshot(tmp_path):
     cfg = _run(tmp_path, live_tag=None)
     _jsonl(tmp_path / "events.jsonl", [{"seq": 9, "ts": time.time(), "kind": "human.question",
-                                        "data": {"questions": ["A1: CSV per voyage?", "A2: admins only?"], "wait_s": 120}}])
+                                        "data": {"questions": ["A1: CSV per loan?", "A2: admins only?"], "wait_s": 120}}])
     h = ui.Snapshotter(cfg).build()["human"]
-    assert h["pending"] is True and h["question"] == ["A1: CSV per voyage?", "A2: admins only?"]
+    assert h["pending"] is True and h["question"] == ["A1: CSV per loan?", "A2: admins only?"]
 
 
 def test_story_counts_as_human_intervention(tmp_path):
     cfg, srv, base = _control_env(tmp_path)
+    srv.control.is_running = lambda: True
     try:
-        assert _post(base, "/api/story", {"text": "Archive a voyage\nAs a planner I can archive."})[0] == 200
+        assert _post(base, "/api/story", {"text": "Archive a loan\nAs a librarian I can archive."})[0] == 200
         ev = [json.loads(x) for x in (tmp_path / "run" / "events.jsonl").read_text().splitlines()]
         hi = [e for e in ev if e["kind"] == "human.intervention"]
-        assert hi and "Archive a voyage" in hi[0]["data"]["what"]
+        assert hi and "Archive a loan" in hi[0]["data"]["what"]
     finally:
         srv.shutdown()
 
@@ -353,9 +356,55 @@ def test_floor_token_goes_only_to_its_file(tmp_path):
 def test_clone_never_over_an_existing_folder(tmp_path):
     cfg, srv, base = _control_env(tmp_path)
     try:
-        _post(base, "/api/setup", {"gh_repo": "acme/voyages"})
+        _post(base, "/api/setup", {"gh_repo": "acme/library"})
         (tmp_path / "target").mkdir()
         code, res = _post(base, "/api/clone", {})
         assert code == 409 and "exists" in res["error"]
+    finally:
+        srv.shutdown()
+
+
+def test_set_yaml_values_only_direct_children():
+    text = "report:\n  extra:\n    floor:\n      url: a\n  floor:\n    url: b\n"
+    d = yaml.safe_load(ui.set_yaml_values(text, {("report", "floor", "url"): "c"}))
+    assert d["report"]["extra"]["floor"]["url"] == "a" and d["report"]["floor"]["url"] == "c"
+
+
+def test_terminal_started_run_counts_as_running(tmp_path):
+    cfg, srv, base = _control_env(tmp_path)
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "heartbeat.json").write_text(json.dumps({"ts": time.time(), "pid": os.getpid(), "note": "x"}))
+    (tmp_path / "BRIEF.md").write_text("Build it.")
+    (tmp_path / "target" / ".git").mkdir(parents=True)
+    srv.control.run_cmd = lambda fresh: ["/bin/sleep", "30"]
+    try:
+        assert _post(base, "/api/start", {})[0] == 409
+    finally:
+        srv.control.stop_for_tests()
+        srv.shutdown()
+
+
+def test_reused_pid_does_not_block_start(tmp_path):
+    cfg, srv, base = _control_env(tmp_path)
+    srv.control.pid_file.parent.mkdir(parents=True, exist_ok=True)
+    srv.control.pid_file.write_text(f"{os.getpid()} {time.time()}")  # alive, but it is pytest, not run.sh
+    try:
+        with urllib.request.urlopen(base + "/api/snapshot") as r:
+            assert json.loads(r.read())["control"]["running"] is False
+    finally:
+        srv.shutdown()
+
+
+def test_freeze_time_locked_while_running_and_story_needs_a_run(tmp_path):
+    cfg, srv, base = _control_env(tmp_path)
+    try:
+        code, res = _post(base, "/api/story", {"text": "too early"})
+        assert code == 409 and "start" in res["error"].lower()
+        assert not (tmp_path / "inbox").exists()
+        srv.control.is_running = lambda: True
+        code, res = _post(base, "/api/setup", {"hard_stop": "15:00"})
+        assert code == 409 and "freeze" in res["error"].lower()
+        assert _post(base, "/api/setup", {"gh_repo": "-x/y"})[0] == 400
+        assert _post(base, "/api/setup", {"brief": 5})[0] == 400
     finally:
         srv.shutdown()
