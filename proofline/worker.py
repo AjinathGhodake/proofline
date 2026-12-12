@@ -393,6 +393,10 @@ def run_task(ctx, t: dict) -> str:
     kws = keywords(t["title"] + " " + t["steps"])
     try:
         if cfg.get("worker", "agent") == "agent":
+            if t.get("kind") == "remove" or not ctx.tc.get("test"):
+                t.setdefault("notes", []).append("pipeline worker used: " + (
+                    "removal task" if t.get("kind") == "remove" else "no test command"))
+                return _run(ctx, t, base, kws, deadline)
             from .agent import run_agent
             return run_agent(ctx, t, base, deadline)
         return _run(ctx, t, base, kws, deadline)

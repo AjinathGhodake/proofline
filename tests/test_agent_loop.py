@@ -276,6 +276,19 @@ def test_run_task_pipeline_worker_uses_old_path(loop_env, monkeypatch):
     assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
 
 
+@pytest.mark.parametrize("setup, why", [(lambda env: env.t.update(kind="remove"), "removal task"),
+                                        (lambda env: env.ctx.tc.update(test=""), "no test command")])
+def test_run_task_routes_to_pipeline_when_agent_cannot_work(loop_env, monkeypatch, setup, why):
+    from proofline import agent, worker
+    ran = []
+    monkeypatch.setattr(agent, "run_agent", lambda *a: ran.append("agent") or "passed")
+    monkeypatch.setattr(worker, "_run", lambda ctx, t, base, kws, deadline: ran.append("pipeline") or "passed")
+    loop_env.ctx.state["hard_stop"] = time.time() + 3600
+    setup(loop_env)
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
+    assert ran == ["pipeline"] and loop_env.t["notes"][-1] == f"pipeline worker used: {why}"
+
+
 def test_finish_never_writes_an_empty_last_error(loop_env):
     from proofline.worker import _finish
     _finish(loop_env.ctx, loop_env.t, "blocked", "failed after 3 attempts; last error: ")
