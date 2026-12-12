@@ -71,7 +71,7 @@ def test_second_auto_retry_splits(orch_ctx, fake_planner):
     subs = [x for x in orch_ctx.state["tasks"] if x["id"] in t["superseded_by"]]
     assert 2 <= len(subs) <= 3 and subs[1]["deps"] == [subs[0]["id"]] and subs[0]["deps"] == []
     assert all(s["req_ids"] == t["req_ids"] and s["status"] == "pending" for s in subs)
-    assert "A" in fake_planner.last_prompt and "gate x" in fake_planner.last_prompt
+    assert '"title": "A"' in fake_planner.last_prompt and "gate x" in fake_planner.last_prompt
     assert "Add calc" in fake_planner.last_prompt and fake_planner.seen["max_tasks"] == 3
     ids = [x["id"] for x in orch_ctx.state["tasks"]]
     assert ids.index(subs[0]["id"]) < ids.index("T02")  # inserted at the first pending position

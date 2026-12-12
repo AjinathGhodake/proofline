@@ -903,6 +903,8 @@ class Control:
             for t in st.get("tasks", []):
                 if t.get("status") in self.FAILED and t.get("id") in ids:
                     why = " | ".join(str(n) for n in (t.get("notes") or [])[-2:])[:900]
+                    # attempts=0 is the pipeline worker's per-try counter; the agent path only counts it up and
+                    # keys its cache and history on attempt_no, so nothing there relies on the reset
                     t.update(status="pending", attempts=0, not_before=0, retries=t.get("retries", 0),
                              human_retries=t.get("human_retries", 0) + 1,
                              retry_context=f"This task was tried before and did not pass. What went wrong last time: "
