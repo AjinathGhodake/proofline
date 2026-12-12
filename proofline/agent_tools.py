@@ -3,8 +3,10 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import os
 import shlex
 import re
+import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -54,6 +56,34 @@ def parse_action(text: str) -> Action:
     args = {k: v for k, v in obj.items() if k != "action"}
     note = "only the first action was run; send one action per reply" if len(re.findall(r'"action"\s*:', text)) > 1 else ""
     return Action(name, args, note)
+
+
+def _dotgit_name(part: str) -> bool:
+    """One path part names the .git folder on some filesystem: case folded, ignorable (zero-width) code points
+    dropped, trailing dots/spaces and an NTFS stream suffix stripped (git's is_hfs_dotgit/is_ntfs_dotgit), or
+    the NTFS short name git~1."""
+    s = "".join(c for c in part if unicodedata.category(c) != "Cf")
+    s = s.rstrip(". ").split(":")[0].rstrip(". ").casefold()
+    return s in (".git", "git~1")
+
+
+def touches_git_dir(root, p: str) -> bool:
+    """`p` (relative to the repo root) is in or is the .git folder, by name or by any alias of the real folder."""
+    if any(_dotgit_name(x) for x in Path(p).parts):
+        return True
+    root = Path(root)
+    real = root / ".git"
+    try:
+        if not real.exists():
+            return False
+        target = root / p
+        for top in (target, target.resolve()):
+            for anc in (top, *top.parents):
+                if anc.exists() and os.path.samefile(anc, real):
+                    return True
+    except (OSError, ValueError):  # an unreadable or malformed path is not the .git folder; the action fails on its own
+        pass
+    return False
 
 
 def _numbered(lines: list[str], first: int) -> str:
@@ -125,7 +155,7 @@ class Toolbox:
         p = safe_rel(str(raw)) if raw else None
         if not p:
             return None, self._bad(f"'{key}' must be a relative path inside the repo (no '..', not absolute)")
-        if p == ".git" or ".git" in Path(p).parts:
+        if touches_git_dir(self.ctx.root, p):
             return None, self._bad(f"{p}: the .git folder is off limits")
         root = Path(self.ctx.root).resolve()
         try:
@@ -340,6 +370,8 @@ class Toolbox:
                 return self._bad(f"{tok.split('=')[0]} is not allowed (it writes outside the fence or reads outside the repo)")
             if val.startswith(("/", "~")) or ".." in Path(val).parts:
                 return self._bad(f"argument {tok!r} must stay inside the repo (no absolute paths, no '..')")
+            if val and touches_git_dir(self.ctx.root, val):
+                return self._bad(f"argument {tok!r}: the .git folder is off limits")
         res = self.ctx.sh(shlex.join(argv), timeout=RUN_TIMEOUT_S)
         header = f"[run {shlex.join(argv)[:80]} exit {res.code}]"
         return Observation(header + "\n" + _capped(res.out), ok=res.code == 0 and not res.timed_out, header=header)

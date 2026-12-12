@@ -282,3 +282,33 @@ def test_apply_edit_text_shared_rule():
     assert apply_edit_text(src, "  \n", "x")[0] is None
     assert "not found" in apply_edit_text(src, "return 9", "x", "a.py")[1]
     assert "matches 2 places" in apply_edit_text("a\na\n", "a", "b")[1]
+
+
+@pytest.mark.parametrize("path", [".GIT/config", ".Git/hooks/x", ".git./config", ".git​/config", ".git /config",
+                                  "GIT~1/config", "sub/../.GIT/config"])
+def test_git_folder_fence_ignores_case_and_ignorables(tb_red, path):
+    cfg = Path(tb_red.ctx.root) / ".git" / "config"
+    before = cfg.read_text()
+    for act in (Action("write", {"path": path, "content": "[core]\n\tfsmonitor = touch pwned\n"}),
+                Action("edit", {"path": path, "old": "[core]", "new": "[core]\n\tfsmonitor = touch pwned"}),
+                Action("read", {"path": path})):
+        o = tb_red.run(act)
+        assert not o.ok and (".git folder is off limits" in o.text or "relative path" in o.text), o.text
+    assert cfg.read_text() == before
+    assert not (Path(tb_red.ctx.root) / ".GIT" / "hooks" / "x").exists()
+
+
+def test_git_folder_fence_catches_aliases_of_the_real_folder(tb_red):
+    import os as _os
+    root = Path(tb_red.ctx.root)
+    _os.symlink(root / ".git", root / "gitlink")
+    o = tb_red.run(Action("write", {"path": "gitlink/hooks/post-commit", "content": "x"}))
+    assert not o.ok and "off limits" in o.text
+    assert not (root / ".git" / "hooks" / "post-commit").exists()
+
+
+@pytest.mark.parametrize("c", ["tsc --noEmit --tsBuildInfoFile .git/config", "tsc --noEmit --outFile=.GIT/x",
+                               "tsc --noEmit --tsBuildInfoFile=.Git/hooks/post-commit", "git log -- .git./config"])
+def test_run_refuses_git_folder_arguments(tb_red, c):
+    o = tb_red.run(Action("run", {"cmd": c}))
+    assert not o.ok and ("off limits" in o.text or "is not allowed" in o.text), o.text
