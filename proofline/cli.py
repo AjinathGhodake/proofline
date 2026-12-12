@@ -159,9 +159,8 @@ PROBE_EDIT_SRC = "def greet(name):\n    return 'Hello ' + name\n\n\ndef add(a, b
 
 def _probe_agent_loop(llm, tmp) -> bool:
     """Two turns of the action protocol: a valid read of calc.py, then (given the file) one exact edit that applies."""
-    from .agent_tools import parse_action
+    from .agent_tools import apply_edit_text, parse_action
     from .protocol import ParseError
-    (tmp / "calc.py").write_text(PROBE_EDIT_SRC)
     head = ("ACTION PROBE. Fix the bug: add(a, b) in calc.py must return the sum. Reply with exactly ONE JSON object per turn. "
             'Actions: {"action": "read", "path": "calc.py"} and '
             '{"action": "edit", "path": "calc.py", "old": "exact existing text", "new": "replacement"}. '
@@ -177,12 +176,10 @@ def _probe_agent_loop(llm, tmp) -> bool:
         act = parse_action(llm.chat("edit", msgs, max_tokens=300).text)
     except (ParseError, ValueError):
         return False
-    old, new = act.args.get("old"), act.args.get("new")
-    src = (tmp / "calc.py").read_text()
-    if act.name != "edit" or str(act.args.get("path")) != "calc.py" or not old or not isinstance(new, str) or src.count(old) != 1:
+    if act.name != "edit" or str(act.args.get("path")) != "calc.py":
         return False
-    (tmp / "calc.py").write_text(src.replace(old, new))
-    return "a + b" in (tmp / "calc.py").read_text()
+    out, _ = apply_edit_text(PROBE_EDIT_SRC, act.args.get("old"), act.args.get("new"), "calc.py")
+    return out is not None and "a + b" in out
 
 
 def cmd_probe(a):
@@ -218,12 +215,15 @@ def cmd_probe(a):
                 applied, errs = apply_edits(tmp, parse_edits(rep.text))
                 txt = (tmp / "calc.py").read_text()
                 row[mode] = bool(applied) and "a + b" in txt and "Hello" in txt
-            row["agent_loop"] = _probe_agent_loop(llm, tmp)
+            try:
+                row["agent_loop"] = _probe_agent_loop(llm, tmp)
+            except LLMError as e:
+                row["agent_loop"], row["agent_loop_error"] = False, str(e)[:200]
         except LLMError as e:
             row["error"] = str(e)[:200]
         rows.append(row)
         print(json.dumps(row))
-    bad = [r["model"] for r in rows if "error" not in r and not r.get("agent_loop")]
+    bad = [r["model"] for r in rows if r.get("agent_loop") is False]
     if bad:
         print("\nnot for the agent loop: " + ", ".join(bad))
     print("\nUse the models with json=true and the best edit mode first in models.roles.")

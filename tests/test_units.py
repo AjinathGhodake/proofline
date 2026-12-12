@@ -485,6 +485,7 @@ def test_probe_reports_action_protocol(tmp_path, capsys):
     from proofline.cli import cmd_probe
 
     def server(good):
+        # good: True, False (prose), "fail2" (500 on turn 2), "badold" (edit whose old is not in the file)
         class H(BaseHTTPRequestHandler):
             def log_message(self, *a):
                 pass
@@ -495,8 +496,14 @@ def test_probe_reports_action_protocol(tmp_path, capsys):
                     text = '{"ok": true, "n": 3}'
                 elif not good:
                     text = "Sure, I will start by looking at calc.py."
+                elif "[read calc.py" in body and good == "fail2":
+                    self.send_response(500)
+                    self.end_headers()
+                    self.wfile.write(b"boom")
+                    return
                 elif "[read calc.py" in body:
-                    text = json.dumps({"action": "edit", "path": "calc.py", "old": "return a - b", "new": "return a + b"})
+                    old = "return a * b" if good == "badold" else "return a - b"
+                    text = json.dumps({"action": "edit", "path": "calc.py", "old": old, "new": "return a + b"})
                 else:
                     text = json.dumps({"action": "read", "path": "calc.py"})
                 out = json.dumps({"choices": [{"message": {"content": text}}],
@@ -508,19 +515,23 @@ def test_probe_reports_action_protocol(tmp_path, capsys):
         s = ThreadingHTTPServer(("127.0.0.1", 0), H)
         threading.Thread(target=s.serve_forever, daemon=True).start()
         return s
-    good, bad = server(True), server(False)
+    good, bad, flaky, wrong = server(True), server(False), server("fail2"), server("badold")
     cfg = tmp_path / "proofline.yaml"
     cfg.write_text(yaml.safe_dump({
         "run": {"repo": str(tmp_path), "run_dir": str(tmp_path / "run")},
         "models": {"endpoints": [{"name": "good", "base_url": f"http://127.0.0.1:{good.server_port}/v1"},
-                                 {"name": "bad", "base_url": f"http://127.0.0.1:{bad.server_port}/v1"}],
-                   "roles": {"plan": ["good/m", "bad/m"], "edit": ["good/m", "bad/m"]},
+                                 {"name": "bad", "base_url": f"http://127.0.0.1:{bad.server_port}/v1"},
+                                 {"name": "flaky", "base_url": f"http://127.0.0.1:{flaky.server_port}/v1"},
+                                 {"name": "wrong", "base_url": f"http://127.0.0.1:{wrong.server_port}/v1"}],
+                   "roles": {"plan": ["good/m", "bad/m", "flaky/m", "wrong/m"], "edit": ["good/m", "bad/m", "flaky/m", "wrong/m"]},
                    "retries": 1, "timeout_s": 5}}))
     assert cmd_probe(argparse.Namespace(config=str(cfg))) == 0
     out = capsys.readouterr().out
     rows = {r["model"]: r for r in (json.loads(l) for l in out.splitlines() if l.startswith("{"))}
     assert rows["good/m"]["agent_loop"] is True
     assert rows["bad/m"]["agent_loop"] is False
-    assert "not for the agent loop: bad/m" in out
-    good.shutdown()
-    bad.shutdown()
+    assert rows["flaky/m"]["agent_loop"] is False and rows["flaky/m"]["agent_loop_error"]
+    assert rows["wrong/m"]["agent_loop"] is False
+    assert "not for the agent loop: bad/m, flaky/m, wrong/m" in out
+    for s in (good, bad, flaky, wrong):
+        s.shutdown()

@@ -69,6 +69,35 @@ def _capped(text: str) -> str:
     return out if len(out) == len(text) or "[trimmed]" in out else out + "\n[trimmed]"
 
 
+def _nearest(content: str, old: str) -> str:
+    lines, want = content.splitlines(), old.strip("\n").splitlines()
+    if not lines or not want:
+        return "(file is empty)"
+    n = len(want)
+    best, at = -1.0, 0
+    for i in range(max(1, len(lines) - n + 1)):
+        r = difflib.SequenceMatcher(None, "\n".join(lines[i:i + n]), "\n".join(want)).ratio()
+        if r > best:
+            best, at = r, i
+    lo = max(0, at - 2)
+    return _numbered(lines[lo:lo + max(8, n)], lo + 1)
+
+
+def apply_edit_text(content: str, old: str, new: str, name: str = "the file") -> tuple[str | None, str]:
+    """The edit action's text rule: 'old' matches exactly once (or only by whitespace drift). Returns (new content, "") or (None, error)."""
+    if not isinstance(old, str) or not old.strip() or not isinstance(new, str):
+        return None, "'old' (non-empty text to replace) and 'new' are required"
+    n = content.count(old)
+    if n > 1:
+        return None, f"'old' matches {n} places in {name}; include more surrounding lines so it matches exactly one"
+    out = content.replace(old, new, 1) if n == 1 else None
+    if n == 0 and _squash(old) in _squash(content):  # whitespace/indent drift only; a typo in 'old' is not guessed at
+        out = fuzzy_replace(content, old, new)
+    if out is None:
+        return None, f"'old' was not found in {name}. Nearest region:\n{_nearest(content, old)}"
+    return out, ""
+
+
 class Toolbox:
     def __init__(self, ctx, t: dict, base: str, test_file: str):
         self.ctx, self.t, self.base, self.test_file = ctx, t, base, test_file
@@ -233,29 +262,14 @@ class Toolbox:
         if not f.is_file():
             return self._bad(f"{p} does not exist; use write to create it")
         content = f.read_text(encoding="utf-8", errors="replace")
-        n = content.count(old)
-        if n > 1:
-            return self._bad(f"'old' matches {n} places in {p}; include more surrounding lines so it matches exactly one")
-        out = content.replace(old, new, 1) if n == 1 else None
-        if n == 0 and _squash(old) in _squash(content):  # whitespace/indent drift only; a typo in 'old' is not guessed at
-            out = fuzzy_replace(content, old, new)
+        out, why = apply_edit_text(content, old, new, p)
         if out is None:
-            return self._bad(f"'old' was not found in {p}. Nearest region:\n{self._nearest(content, old)}")
+            return self._bad(why)
         return self._save(p, out, "edit")
 
     @staticmethod
     def _nearest(content: str, old: str) -> str:
-        lines, want = content.splitlines(), old.strip("\n").splitlines()
-        if not lines or not want:
-            return "(file is empty)"
-        n = len(want)
-        best, at = -1.0, 0
-        for i in range(max(1, len(lines) - n + 1)):
-            r = difflib.SequenceMatcher(None, "\n".join(lines[i:i + n]), "\n".join(want)).ratio()
-            if r > best:
-                best, at = r, i
-        lo = max(0, at - 2)
-        return _numbered(lines[lo:lo + max(8, n)], lo + 1)
+        return _nearest(content, old)
 
     # -- running things
     def _test(self, args: dict) -> Observation:

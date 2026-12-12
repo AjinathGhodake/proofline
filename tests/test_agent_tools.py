@@ -272,3 +272,13 @@ def test_rewriting_the_acceptance_test_clears_already_green(tb):
     assert not tb.already_green
     tb.run(Action("test", {}))
     assert tb.red_seen and not tb.already_green
+
+
+def test_apply_edit_text_shared_rule():
+    from proofline.agent_tools import apply_edit_text
+    src = "def f():\n    return 1\n"
+    assert apply_edit_text(src, "return 1", "return 2")[0] == "def f():\n    return 2\n"
+    assert apply_edit_text(src, "def f():\nreturn 1", "def f():\n    return 2")[0] is not None  # indent drift
+    assert apply_edit_text(src, "  \n", "x")[0] is None
+    assert "not found" in apply_edit_text(src, "return 9", "x", "a.py")[1]
+    assert "matches 2 places" in apply_edit_text("a\na\n", "a", "b")[1]
