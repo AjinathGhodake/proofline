@@ -445,6 +445,8 @@ def _run(ctx, t, base, kws, deadline) -> str:
                           " (you may edit or delete those tests). Leave no dead code.")
         mode_hint += agent_rules(ctx, list(sel) + list(t["new_files"]),
                                  " ".join(str(v) for v in t.values() if isinstance(v, (str, list))))
+        if t.get("retry_context"):
+            mode_hint += "\nRETRY: " + t["retry_context"] + "\n"
         if ctx.state.get("answers"):
             mode_hint += "\nCLARIFICATIONS FROM THE HUMAN:\n" + "\n".join(f"- {a}" for a in ctx.state["answers"]) + "\n"
         req = _reqs_for(ctx, t)[0]
