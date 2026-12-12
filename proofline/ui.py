@@ -16,7 +16,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .util import read_json
+from .util import read_json, redact
 
 LIVE_STALE_S = 30
 WORKERS = [  # id, name, station
@@ -494,6 +494,58 @@ class Control:
             "human.intervention", what=f"story added by a human: {text.splitlines()[0][:120]}", via="ui", file=f.name)
         return 200, {"ok": True, "file": f.name}
 
+    # ---- logs: the page asks for a name from this fixed list, never a path ----
+    LOG_TAIL = 200_000
+
+    def _log_sources(self) -> dict:
+        run = Path(self.cfg["run"]["run_dir"])
+        repo = Path(self.cfg["run"]["repo"])
+        tr = sorted((run / "transcripts").glob("*.json")) if (run / "transcripts").is_dir() else []
+        return {
+            "console": ("Factory console (run.sh)", run / "logs" / "console.log"),
+            "commands": ("Commands: install, tests, types, build", run / "logs" / "commands.log"),
+            "install": ("Latest install output", run / "logs" / "install-latest.log"),
+            "test": ("Latest test output", run / "logs" / "test-latest.log"),
+            "last": ("Latest other command", run / "logs" / "last-latest.log"),
+            "serve": ("App dev server (browser check)", repo / "factory-logs" / "browser" / "serve.log"),
+            "browser": ("Browser check result", repo / "factory-logs" / "browser" / "report.json"),
+            "transcript": ("Latest model call (prompt and reply)", tr[-1] if tr else run / "transcripts" / "-"),
+            "mlx": ("Local model server", Path.home() / ".proofline" / "mlx-server.log"),
+            "docker": ("App and database containers (docker compose logs)", None),
+        }
+
+    logs_run = staticmethod(subprocess.run)
+
+    def logs(self, name: str | None):
+        src = self._log_sources()
+        if not name:
+            return 200, {"names": [{"name": k, "label": v[0]} for k, v in src.items()]}
+        if name not in src:
+            return 400, {"error": "unknown log"}
+        label, path = src[name]
+        if name == "docker":
+            repo = Path(self.cfg["run"]["repo"])
+            if not any((repo / f).is_file() for f in ("docker-compose.yml", "docker-compose.yaml", "compose.yml", "compose.yaml")):
+                return 200, {"name": name, "label": label, "text": "", "missing": True, "truncated": False}
+            try:
+                r = self.logs_run(["docker", "compose", "logs", "--tail", "200", "--no-color"], cwd=str(repo),
+                                  env={**os.environ, "DOCKER_CONTEXT": "desktop-linux"}, capture_output=True,
+                                  text=True, timeout=10)
+                text = (r.stdout or "") + (r.stderr or "")
+            except Exception as e:
+                text = f"docker compose logs failed: {type(e).__name__}"
+        else:
+            try:
+                size = path.stat().st_size
+                with open(path, "rb") as fh:
+                    fh.seek(max(0, size - self.LOG_TAIL))
+                    text = fh.read().decode("utf-8", "replace")
+            except OSError:
+                return 200, {"name": name, "label": label, "text": "", "missing": True, "truncated": False}
+        truncated = len(text) > self.LOG_TAIL or (name != "docker" and size > self.LOG_TAIL)
+        text = redact(text[-self.LOG_TAIL:])
+        return 200, {"name": name, "label": label, "text": text, "missing": False, "truncated": truncated}
+
     def stop_for_tests(self):
         if self.proc and self.proc.poll() is None:
             os.killpg(self.proc.pid, signal.SIGTERM)
@@ -532,6 +584,11 @@ def make_server(cfg: dict, host: str = "127.0.0.1", port: int = 8790) -> Threadi
             try:
                 if path in ("/", "/index.html"):
                     self._send(200, "text/html; charset=utf-8", PAGE.read_bytes())
+                elif path == "/api/logs":
+                    if self.headers.get("X-Proofline") != "1" or control is None:
+                        return self._json(403, {"error": "forbidden"})
+                    q = dict(p.split("=", 1) for p in self.path.partition("?")[2].split("&") if "=" in p)
+                    self._json(*control.logs(q.get("name")))
                 elif path == "/api/snapshot":
                     s = snap.build()
                     s["control"] = control.status() if control else None

@@ -69,6 +69,8 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .msg{font-size:14px;min-height:1.3em}.msg.err{color:#ff9a9a}.msg.ok{color:#9ff0c0}
 .ask{background:#3a2a08;border:2px solid var(--amber);border-radius:10px;padding:10px 12px;margin-bottom:12px}
 .ask ul{margin:6px 0;padding-left:20px}
+#logbox{background:#0b0c0e;border-radius:8px;padding:8px 10px;font:12px/1.45 ui-monospace,Menlo,monospace;color:#b9bec7;height:420px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
+#logs select{font-family:inherit;font-size:15px;min-height:44px;color:var(--ink);background:#0f1114;border:1px solid var(--line);border-radius:8px;padding:0 10px;max-width:100%}
 #runlog{background:#0b0c0e;border-radius:8px;padding:8px 10px;font:12px/1.45 ui-monospace,Menlo,monospace;color:#b9bec7;max-height:160px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
 .chk{display:flex;gap:8px;align-items:center;color:var(--dim);font-size:14px}.chk input{width:auto;min-height:20px}
 @keyframes type{0%,100%{transform:translateY(0)}50%{transform:translateY(3px)}}
@@ -152,6 +154,18 @@ button:disabled{opacity:.45;cursor:not-allowed}
     <p class="foot">Live view of the run directory, refreshed every second; the control room above is the only thing that acts. Checkpoint: <span id="green" class="num">none yet</span> · restarts <span id="restarts" class="num">0</span> · heartbeat <span id="hb" class="num">-</span></p>
   </section>
 </main>
+
+<details id="logs" class="band" open>
+  <summary><h2 style="display:inline">Logs</h2> <span class="foot">factory, commands, app and database; secrets are masked</span></summary>
+  <div class="row">
+    <label for="l-name" style="margin:0">Show</label>
+    <select id="l-name" aria-label="Which log"></select>
+    <label class="chk"><input type="checkbox" id="l-follow" checked> follow the end</label>
+    <button id="l-refresh" type="button">Refresh</button>
+    <span id="l-state" class="foot"></span>
+  </div>
+  <pre id="logbox" tabindex="0" aria-live="off">pick a log</pre>
+</details>
 
 <script>
 {
@@ -341,6 +355,34 @@ function render(s) {
 
 // ---------- control room ----------
 let filled = false, lastCtl = null;
+async function loadLogNames() {
+  try {
+    const r = await fetch('/api/logs', {headers: {'X-Proofline': '1'}});
+    const d = await r.json(); const sel = $('l-name');
+    for (const n of d.names || []) { const o = document.createElement('option'); o.value = n.name; o.textContent = n.label; sel.appendChild(o); }
+    sel.value = 'console'; loadLog();
+  } catch (e) { $('l-state').textContent = 'server not reachable'; }
+}
+let logBusy = false;
+async function loadLog() {
+  const name = $('l-name').value; if (!name || logBusy) return;
+  logBusy = true;
+  try {
+    const r = await fetch('/api/logs?name=' + encodeURIComponent(name), {headers: {'X-Proofline': '1'}});
+    const d = await r.json(); const box = $('logbox');
+    if (!r.ok) { $('l-state').textContent = d.error || 'error'; return; }
+    const atEnd = box.scrollTop + box.clientHeight >= box.scrollHeight - 30;
+    const top = box.scrollTop;
+    box.textContent = d.missing ? 'nothing written yet' : (d.truncated ? '[… earlier lines cut, showing the last 200 KB …]\n' : '') + d.text;
+    if ($('l-follow').checked || atEnd) box.scrollTop = box.scrollHeight; else box.scrollTop = top;
+    $('l-state').textContent = 'updated ' + new Date().toLocaleTimeString('en-US', {hour: 'numeric', minute: '2-digit', second: '2-digit'});
+  } catch (e) { $('l-state').textContent = 'server not reachable'; }
+  finally { logBusy = false; }
+}
+$('l-name').addEventListener('change', () => { $('l-follow').checked = true; loadLog(); });
+$('l-refresh').addEventListener('click', loadLog);
+setInterval(() => { if ($('logs').open && !document.hidden) loadLog(); }, 3000);
+loadLogNames();
 async function act(path, body, msgId, btn) {
   const m = $(msgId); m.className = 'msg'; m.textContent = 'working…'; if (btn) btn.disabled = true;
   try {

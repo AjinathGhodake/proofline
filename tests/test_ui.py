@@ -1,6 +1,7 @@
 """The factory UI: live progress while a reply streams, the snapshot, and the read-only server."""
 import json
 import os
+import subprocess
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -406,5 +407,52 @@ def test_freeze_time_locked_while_running_and_story_needs_a_run(tmp_path):
         assert code == 409 and "freeze" in res["error"].lower()
         assert _post(base, "/api/setup", {"gh_repo": "-x/y"})[0] == 400
         assert _post(base, "/api/setup", {"brief": 5})[0] == 400
+    finally:
+        srv.shutdown()
+
+
+def _get(base, path, header=True):
+    req = urllib.request.Request(base + path, headers={"X-Proofline": "1"} if header else {})
+    try:
+        with urllib.request.urlopen(req) as r:
+            return r.status, json.loads(r.read())
+    except urllib.error.HTTPError as e:
+        return e.code, json.loads(e.read() or b"{}") if e.headers.get_content_type() == "application/json" else {}
+
+
+def test_logs_allowlist_tail_and_redaction(tmp_path):
+    cfg, srv, base = _control_env(tmp_path)
+    logs = tmp_path / "run" / "logs"
+    logs.mkdir(parents=True)
+    (logs / "console.log").write_text("x" * 300_000 + "\nkey sk-abcdefghijklmnopqrstuvwxyz123456 end\n")
+    try:
+        code, res = _get(base, "/api/logs?name=console")
+        assert code == 200 and res["truncated"] is True and len(res["text"]) <= 200_000
+        assert "sk-abcdefghijklmnopqrstuvwxyz123456" not in res["text"] and "end" in res["text"]
+        assert _get(base, "/api/logs?name=console", header=False)[0] == 403
+        assert _get(base, "/api/logs?name=../../etc/passwd")[0] == 400
+        code, res = _get(base, "/api/logs?name=test")
+        assert code == 200 and res["missing"] is True and res["text"] == ""
+        code, res = _get(base, "/api/logs")
+        assert code == 200 and "console" in [n["name"] for n in res["names"]]
+    finally:
+        srv.shutdown()
+
+
+def test_docker_logs_run_in_repo_with_context(tmp_path):
+    cfg, srv, base = _control_env(tmp_path)
+    (tmp_path / "target").mkdir()
+    (tmp_path / "target" / "docker-compose.yml").write_text("services: {}\n")
+    seen = {}
+
+    def fake(cmd, **kw):
+        seen.update(cmd=cmd, cwd=kw.get("cwd"), ctx=kw.get("env", {}).get("DOCKER_CONTEXT"))
+        return subprocess.CompletedProcess(cmd, 0, stdout="db  | ready token=ghp_abcdefghijklmnopqrstuvwxyz0123456789\n", stderr="")
+    srv.control.logs_run = fake
+    try:
+        code, res = _get(base, "/api/logs?name=docker")
+        assert code == 200 and "ready" in res["text"] and "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in res["text"]
+        assert seen["cmd"][:3] == ["docker", "compose", "logs"] and seen["cwd"] == str(tmp_path / "target")
+        assert seen["ctx"] == "desktop-linux"
     finally:
         srv.shutdown()
