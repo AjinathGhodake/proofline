@@ -151,3 +151,31 @@ def test_ask_json_second_truncation_moves_to_another_model():
     ctx = SimpleNamespace(llm=FakeLLM(), cfg={"models": {"max_tokens": 4096}}, ev=SimpleNamespace(emit=lambda *a, **k: None))
     assert ask_json(ctx, "edit", "q", lambda o: o["a"], "t", max_tokens=3000) == 2
     assert calls == [(3000, None), (4096, None), (3000, "a/m")]
+
+
+def test_ask_json_skips_identical_retry_when_budget_is_at_cap():
+    from proofline.spec import ask_json
+    calls = []
+
+    class FakeLLM:
+        def chat(self, role, msgs, max_tokens=None, tag="", start_after=None, **kw):
+            calls.append((max_tokens, start_after))
+            ok = len(calls) == 2
+            return Reply('{"a": 3}' if ok else '{"a":', "a/m", 0.0, finish_reason="stop" if ok else "length")
+
+        def note_outcome(self, ok):
+            pass
+
+    ctx = SimpleNamespace(llm=FakeLLM(), cfg={"models": {"max_tokens": 4096}}, ev=SimpleNamespace(emit=lambda *a, **k: None))
+    assert ask_json(ctx, "edit", "q", lambda o: o["a"], "t") == 3
+    assert calls == [(None, None), (None, "a/m")]
+
+
+def test_reasoning_deltas_refresh_the_heartbeat(tmp_path):
+    llm = make_llm(tmp_path)
+    beats = []
+    llm.beat = beats.append
+    lines = [b"data: " + json.dumps({"choices": [{"delta": {"reasoning": "hmm"}}]}).encode() + b"\n",
+             b"data: [DONE]\n"]
+    llm._stream(lines, time.time(), [], {}, time.time() - 30, 900, 0, 800)
+    assert beats == ["streaming model reply"]

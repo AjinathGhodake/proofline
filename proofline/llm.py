@@ -397,7 +397,6 @@ class LLM:
             reasoning = delta.get("reasoning") or delta.get("reasoning_content")
             if reasoning:
                 self.last_reasoning_chars += len(reasoning)
-                last_beat = time.time()
             if delta.get("content"):
                 parts.append(delta["content"])
                 size += len(delta["content"])

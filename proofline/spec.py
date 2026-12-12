@@ -38,7 +38,9 @@ def ask_json(ctx, role: str, user: str, validate, tag: str, tries: int = 3, max_
         try:
             rep = ctx.llm.chat(role, msgs, max_tokens=max_tokens, tag=f"{tag}-{i + 1}", start_after=start_after)
             if rep.truncated:  # cut off at the token limit: once more with a bigger budget, then on another model
-                rep = ctx.llm.chat(role, msgs, max_tokens=min((max_tokens or cap) * 2, cap), tag=f"{tag}-{i + 1}")
+                bigger = min((max_tokens or cap) * 2, cap)
+                if bigger > (max_tokens or cap):  # already at the cap: a repeat call would be identical
+                    rep = ctx.llm.chat(role, msgs, max_tokens=bigger, tag=f"{tag}-{i + 1}")
                 if rep.truncated:
                     rep = ctx.llm.chat(role, msgs, max_tokens=max_tokens, tag=f"{tag}-{i + 1}", start_after=rep.model)
         except LLMError as e:
