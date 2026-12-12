@@ -58,9 +58,15 @@ def _validate(obj) -> dict:
             "read_as": str(obj.get("read_as") or "").strip(), "confidence": conf, "fallback": False}
 
 
+def _default_read_as(r: dict) -> str:
+    return " ".join(["Read as:", r["kind"]] + ([r["command"]] if r.get("command") else []) + list(r.get("targets") or []))
+
+
 def normalize(r: dict, state: dict) -> dict:
     out = dict(r)
     out.setdefault("fallback", False)
+    if not str(out.get("read_as") or "").strip():
+        out["read_as"] = _default_read_as(out)
     tasks = {t.get("id") for t in state.get("tasks") or []}
     reqs = {q.get("id") for q in state.get("requirements") or []}
     targets = list(out.get("targets") or [])
@@ -85,10 +91,10 @@ def route(ctx, text: str) -> dict:
         user = spec.prompt("route", state=run_state(ctx), message=text)
         res = spec.ask_json(ctx, "plan", user, _validate, "route", max_tokens=800)
         res = normalize(res, ctx.state)
-    except Exception:  # never raises: a message is never dropped
-        res = {"kind": "new_story", "targets": [], "command": None, "guidance": "", "read_as": _FALLBACK_READ_AS,
+    except Exception as e:  # never raises: a message is never dropped
+        res = {"fallback_reason": f"{type(e).__name__}: {e}"[:200], "kind": "new_story", "targets": [], "command": None, "guidance": "", "read_as": _FALLBACK_READ_AS,
                "confidence": "low", "fallback": True}
-    ctx.ev.emit("human.message_routed", **{k: res[k] for k in ("kind", "targets", "command", "read_as", "confidence", "fallback")})
+    ctx.ev.emit("human.message_routed", **{k: res[k] for k in ("kind", "targets", "command", "read_as", "confidence", "fallback", "fallback_reason") if k in res})
     return res
 
 
@@ -103,14 +109,31 @@ def _latest_requirements(ctx) -> str:
 
 def answer_question(ctx, text: str) -> str:
     state = run_state(ctx)
+    error = ""
     try:
         user = spec.prompt("reply", state=state, requirements=_latest_requirements(ctx), question=text)
-        rep = ctx.llm.chat("plan", [spec.system(), {"role": "user", "content": user}], max_tokens=1500, tag="reply")
-        ans = rep.text.strip() or "I have no answer to that."
-    except LLMError:
+        msgs = [spec.system(), {"role": "user", "content": user}]
+        ans = ""
+        for attempt in (1, 2):
+            try:
+                rep = ctx.llm.chat("plan", msgs, max_tokens=1500, tag=f"reply-{attempt}")
+            except LLMError as e:
+                error = str(e)[:200]
+                continue
+            error = ""
+            ans = rep.text.strip()
+            if getattr(rep, "truncated", False):
+                ans = (ans + " (answer cut off)").strip()
+                continue
+            break
+        if error or not ans:
+            raise LLMError(error or "no answer")
+    except LLMError as e:
         ans = "I couldn't answer right now; the current state is:\n\n" + state
+        error = error or str(e)[:200]
     path = ctx.run_dir / "REPLIES.md"
     old = path.read_text(encoding="utf-8") if path.exists() else ""
     atomic_write(path, old + f"## {clock()} Q: {text}\n\nA: {ans}\n\n")
-    ctx.ev.emit("human.reply", text=ans[:2000])
+    extra = {"error": error} if error else {}
+    ctx.ev.emit("human.reply", text=ans[:2000], **extra)
     return ans

@@ -20,6 +20,7 @@ Pick exactly one "kind":
 - "question": the person wants to understand something and asks for an explanation. It changes nothing. Example: "recheck again. i want to understand it thoroughly, exactly what it is?".
 
 Rules:
+- A stated instruction beats the shape of a pasted card: a pasted card plus "break into chunks/steps" is a split; a bare pasted failed card, or "try again", is a retry.
 - "targets": the task ids (T01) or requirement ids (R10) the message is about, taken from the message text and the run state. Use [] when none. Never invent an id that is not in the run state.
 - A task_command needs "command" and at least one T id in targets. A requirement id is never the target of a task_command.
 - "command" is null unless kind is task_command.

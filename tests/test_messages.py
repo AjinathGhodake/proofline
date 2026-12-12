@@ -69,7 +69,7 @@ def route_json(kind, command=None, targets=(), confidence="high"):
     ("answer_decisions.txt", "answer", None, None),
     ("postfreeze_question.txt", "question", None, None),
 ])
-def test_event_day_messages_route_by_code_path(ctx, fixture, kind, command, target):
+def test_event_day_messages_reach_router_and_route_by_code_path(ctx, fixture, kind, command, target):
     ctx.llm.script(route_json(kind, command, [target] if target else []))
     r = route(ctx, read(fixture))
     assert (r["kind"], r["command"]) == (kind, command)
@@ -140,3 +140,52 @@ def test_answer_question_on_llm_error_gives_state(ctx):
     out = answer_question(ctx, "q?")
     assert out.startswith("I couldn't answer right now; the current state is:") and "T01" in out
     assert "couldn't answer" in (ctx.run_dir / "REPLIES.md").read_text()
+
+
+def test_unexpected_exception_falls_back_with_reason(ctx, monkeypatch):
+    from proofline import messages
+
+    def boom(c):
+        raise KeyError("tasks")
+    monkeypatch.setattr(messages, "run_state", boom)
+    r = route(ctx, "x")
+    assert r["fallback"] and r["fallback_reason"].startswith("KeyError")
+    assert [d for k, d in ctx.events if k == "human.message_routed"][0]["fallback_reason"].startswith("KeyError")
+
+
+def test_empty_read_as_gets_default():
+    r = normalize({"kind": "task_command", "command": "split", "targets": ["T01"], "confidence": "high",
+                   "guidance": "", "read_as": "  "}, {"tasks": tk("T01"), "requirements": []})
+    assert r["read_as"] == "Read as: task_command split T01"
+
+
+def test_answer_retries_once_then_succeeds(ctx):
+    class Flaky(FakeLLM):
+        def chat(self, *a, **k):
+            if not self.calls:
+                self.calls.append(1)
+                raise LLMError("blip")
+            return super().chat(*a, **k)
+    ctx.llm = Flaky()
+    ctx.llm.script(["second try"])
+    assert answer_question(ctx, "q?") == "second try"
+    assert [d for k, d in ctx.events if k == "human.reply"][0].get("error") is None
+
+
+def test_answer_failure_after_retry_emits_error(ctx):
+    ctx.llm.raise_on_chat(LLMError("down"))
+    answer_question(ctx, "q?")
+    ev = [d for k, d in ctx.events if k == "human.reply"][0]
+    assert "couldn't answer" in ev["text"] and "down" in ev["error"] and len(ctx.llm.calls) == 2
+
+
+def test_truncated_answer_is_marked(ctx):
+    class Cut(FakeLLM):
+        def chat(self, *a, **k):
+            r = super().chat(*a, **k)
+            r.finish_reason = "length"
+            return r
+    ctx.llm = Cut()
+    ctx.llm.script(["partial", "partial two"])
+    out = answer_question(ctx, "q?")
+    assert out.endswith("(answer cut off)") and len(ctx.llm.calls) == 2
