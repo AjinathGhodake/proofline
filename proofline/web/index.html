@@ -45,7 +45,7 @@ td{padding:5px 6px;border-bottom:1px solid #ffffff10;vertical-align:top;overflow
 .tag.ok,.tag.passed,.tag.streaming,.tag.green,.tag.already-satisfied{background:#1f5f3a;color:#c8ffe0}
 .tag.running,.tag.applying{background:#1d4a7a;color:#d6ebff}
 .tag.rate_limited,.tag.waiting,.tag.pending{background:#6b4a10;color:#ffe3b0}
-.tag.breaker,.tag.key_rejected,.tag.failed,.tag.reverted{background:#6e1f1f;color:#ffd6d6}
+.tag.breaker,.tag.key_rejected,.tag.failed,.tag.reverted,.tag.blocked,.tag.stale{background:#6e1f1f;color:#ffd6d6}
 #models td:nth-child(4),#models td:nth-child(5){white-space:nowrap}
 #feed{list-style:none;margin:0;padding:0;max-height:440px;overflow:auto}
 #feed li{display:grid;grid-template-columns:auto minmax(0,1fr);gap:8px;padding:6px 0;border-bottom:1px solid #ffffff10;font-size:14px}
@@ -182,29 +182,31 @@ function drawWorker(id, s) {
   return g;
 }
 const LAMP = {working: '#3ddc84', waiting: '#ffab2e', blocked: '#ff4d4d', idle: '#555'};
+const REJECTED = ['blocked', 'stale', 'failed', 'reverted'];
 const clip = (s, n) => (s || '').length > n ? s.slice(0, n - 1) + '…' : (s || '');
 
 function boxX(t, i, n) {
   if (t.status === 'passed' || t.status === 'already-satisfied') return 975 + (i % 6) * 33;
   if (t.status === 'running') return STATIONS.coder.x - 30;
-  if (t.status === 'failed' || t.status === 'reverted') return STATIONS.inspector.x + 40;
+  if (REJECTED.includes(t.status)) return STATIONS.inspector.x + 40 + (i % 5) * 34;
   return 40 + (i % 8) * 34;
 }
 function drawBoxes(tasks) {
   boxLayer.replaceChildren();
   const done = tasks.filter(t => t.status === 'passed' || t.status === 'already-satisfied');
-  const waiting = tasks.filter(t => !['passed', 'already-satisfied', 'running', 'failed', 'reverted'].includes(t.status));
+  const waiting = tasks.filter(t => !['passed', 'already-satisfied', 'running', ...REJECTED].includes(t.status));
+  const rejected = tasks.filter(t => REJECTED.includes(t.status));
   tasks.forEach(t => {
-    const grp = t.status === 'passed' || t.status === 'already-satisfied' ? done : t.status === 'running' ? [t] : waiting;
+    const grp = t.status === 'passed' || t.status === 'already-satisfied' ? done : t.status === 'running' ? [t] : REJECTED.includes(t.status) ? rejected : waiting;
     const i = grp.indexOf(t);
     let x = boxX(t, Math.max(0, i), grp.length), y = BELT_Y - 22 - (grp === done ? Math.floor(i / 6) * 26 : 0);
-    if (t.status === 'failed' || t.status === 'reverted') y = BELT_Y + 44;
-    const color = {passed: '#c79a5a', 'already-satisfied': '#c79a5a', running: '#e0b070', failed: '#8a4b4b', reverted: '#8a4b4b'}[t.status] || '#a98452';
+    if (REJECTED.includes(t.status)) y = BELT_Y + 44;
+    const color = REJECTED.includes(t.status) ? '#8a4b4b' : {passed: '#c79a5a', 'already-satisfied': '#c79a5a', running: '#e0b070'}[t.status] || '#a98452';
     const b = svg('g', {transform: `translate(${x},${y})`});
     b.append(svg('rect', {width: 30, height: 24, rx: 3, fill: color, stroke: '#111', 'stroke-width': 2}), svg('line', {x1: 0, y1: 8, x2: 30, y2: 8, stroke: '#0005', 'stroke-width': 2}));
     b.append(svg('text', {x: 15, y: 20, 'font-size': 10, 'text-anchor': 'middle', fill: '#111', 'font-weight': 700}, t.id));
     if (t.status === 'passed' || t.status === 'already-satisfied') b.append(svg('text', {x: 22, y: 8, 'font-size': 14, fill: '#0a7a3a', 'font-weight': 900}, '✓'));
-    if (t.status === 'failed' || t.status === 'reverted') b.append(svg('text', {x: 22, y: 8, 'font-size': 14, fill: '#ff4d4d', 'font-weight': 900}, '✗'));
+    if (REJECTED.includes(t.status)) b.append(svg('text', {x: 22, y: 8, 'font-size': 14, fill: '#ff4d4d', 'font-weight': 900}, '✗'));
     b.append(svg('title', {}, `${t.id}: ${t.title} (${t.status})`));
     boxLayer.append(b);
   });
@@ -264,7 +266,7 @@ function render(s) {
   $('g-tasks').textContent = `${done}/${s.tasks.length}`;
   $('g-tasks-s').textContent = s.tasks.some(x => x.status === 'running') ? 'one on the line now' : '';
   $('g-crs').textContent = s.crs.length;
-  $('g-crs-s').textContent = s.crs.filter(c => c.status === 'green').length + ' shipped';
+  $('g-crs-s').textContent = s.crs.filter(c => c.green).length + ' shipped';
   $('g-human').textContent = s.human.interventions;
   $('g-human-s').textContent = s.human.pending ? 'question waiting for you' : `${s.human.questions} questions asked`;
   $('green').textContent = s.last_green || 'none yet';

@@ -186,3 +186,25 @@ def test_cli_ui_defaults_to_localhost():
     finally:
         ui.serve = real
     assert seen == {"host": "127.0.0.1", "port": 8790}
+
+
+def test_fresh_run_resets_counts(tmp_path):
+    s = ui.Snapshotter(_run(tmp_path, live_tag=None))
+    assert s.build()["totals"]["calls"] == 4
+    (tmp_path / "llm_calls.jsonl").unlink()   # `proofline run --fresh`: the old run dir is moved aside
+    (tmp_path / "events.jsonl").unlink()
+    _jsonl(tmp_path / "llm_calls.jsonl", [{"model": "event/q", "tag": "spec", "ok": True, "cached": False,
+                                           "latency": 2.0, "prompt_tokens": 7, "completion_tokens": 3}])
+    snap = s.build()
+    assert snap["totals"]["calls"] == 1 and snap["totals"]["in_tokens"] == 7
+    assert snap["feed"] == [] and all(m["state"] != "rate_limited" for m in snap["models"])
+
+
+def test_story_shipped_flag_from_green_at(tmp_path):
+    cfg = _run(tmp_path, live_tag=None)
+    st = json.loads((tmp_path / "state.json").read_text())
+    st["crs"] = [{"id": "CR1", "status": "applied", "source": "gh#4", "green_at": time.time()},
+                 {"id": "CR2", "status": "applying", "source": "gh#5"}]
+    (tmp_path / "state.json").write_text(json.dumps(st))
+    crs = ui.Snapshotter(cfg).build()["crs"]
+    assert [c["green"] for c in crs] == [True, False]

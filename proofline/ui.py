@@ -81,7 +81,20 @@ class _Tail:
     """Reads only the new, complete lines of a growing jsonl file."""
 
     def __init__(self, path: Path):
-        self.path, self.offset, self.buf = path, 0, b""
+        self.path, self.offset, self.buf, self.inode = path, 0, b"", None
+
+    def replaced(self) -> bool:
+        """True once the file was removed, swapped or truncated (a `--fresh` run): the caller starts over."""
+        try:
+            stt = self.path.stat()
+            ino, size = stt.st_ino, stt.st_size
+        except OSError:
+            ino, size = None, 0
+        gone = (self.inode is not None and ino != self.inode) or size < self.offset
+        self.inode = ino
+        if gone:
+            self.offset, self.buf = 0, b""
+        return gone
 
     def new(self) -> list[dict]:
         try:
@@ -108,6 +121,10 @@ class Snapshotter:
     def __init__(self, cfg: dict):
         self.cfg = cfg
         self.rd = Path(cfg["run"]["run_dir"]).expanduser()
+        self.lock = threading.Lock()
+        self._reset()
+
+    def _reset(self):
         self.calls_tail = _Tail(self.rd / "llm_calls.jsonl")
         self.events_tail = _Tail(self.rd / "events.jsonl")
         self.events = deque(maxlen=300)
@@ -116,8 +133,7 @@ class Snapshotter:
         self.by_worker: dict[str, dict] = {w[0]: {"tokens": 0, "calls": 0} for w in WORKERS}
         self.holds: dict[str, tuple[str, float]] = {}
         self.human = {"questions": 0, "interventions": 0, "pending": False}
-        self.lock = threading.Lock()
-        for ref in sum(((cfg.get("models") or {}).get("roles") or {}).values(), []):
+        for ref in sum(((self.cfg.get("models") or {}).get("roles") or {}).values(), []):
             self._model(ref)
 
     def _model(self, ref: str) -> dict:
@@ -125,6 +141,9 @@ class Snapshotter:
                                             "latency": 0.0, "ok": 0})
 
     def _ingest(self):
+        if self.calls_tail.replaced() | self.events_tail.replaced():  # both checked, either one restarts the count
+            self._reset()
+            self.calls_tail.replaced(), self.events_tail.replaced()
         for r in self.calls_tail.new():
             t, m = self.totals, self._model(str(r.get("model") or "?"))
             t["calls"] += 1
@@ -250,7 +269,8 @@ class Snapshotter:
             "tests": {"passed": int(tests.get("passed") or 0),
                       "failed": int(tests.get("failed") or 0) + int(tests.get("errors") or 0)} if tests else None,
             "last_green": st.get("last_green_tag"),
-            "crs": [{"id": c.get("id"), "status": c.get("status"), "source": c.get("source")} for c in st.get("crs", [])],
+            "crs": [{"id": c.get("id"), "status": c.get("status"), "source": c.get("source"), "green": bool(c.get("green_at"))}
+                    for c in st.get("crs", [])],
             "human": dict(self.human), "restarts": st.get("restarts", 0), "heartbeat_age": hb_age,
             "live": live, "workers": workers,
             "feed": [{"ts": e.get("ts"), "kind": e.get("kind", ""), "text": _feed_text(e.get("kind", ""), e.get("data") or {})}
