@@ -244,3 +244,21 @@ def test_grep_and_ls_refuse_unsafe_paths(tb):
               Action("ls", {"dir": "../x"}), Action("ls", {"dir": "/etc"})):
         o = tb.run(a)
         assert not o.ok and "relative path" in o.text
+
+
+def test_read_honours_end_and_caps(tb):
+    o = tb.run(Action("read", {"path": "big.py", "start": 10, "end": 14}))
+    assert o.header == "[read big.py 10-14 of 450]"
+    o = tb.run(Action("read", {"path": "big.py", "start": 1, "end": 400}))
+    assert o.header == "[read big.py 1-200 of 450]"
+
+
+def test_grep_honours_glob_and_fences(tb):
+    o = tb.run(Action("grep", {"pattern": "add", "glob": "*.py"}))
+    assert "\ncalc.py:1" in o.text and "tests/test_calc.py" in o.text
+    o = tb.run(Action("grep", {"pattern": "add", "glob": "tests/**/*.py"}))
+    assert "tests/test_calc.py" in o.text and "\ncalc.py:" not in o.text
+    o = tb.run(Action("grep", {"pattern": "add", "glob": "*.py", "path": "tests"}))
+    assert "tests/test_calc.py" in o.text and "\ncalc.py:" not in o.text
+    o = tb.run(Action("grep", {"pattern": "add", "path": "../x"}))
+    assert not o.ok

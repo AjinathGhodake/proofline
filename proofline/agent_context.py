@@ -19,13 +19,13 @@ def _is_test_file(p: str) -> bool:
 
 
 def _package_dir(root: Path, near: str) -> str:
-    """Nearest ancestor of `near` that holds a package manifest, other than the repo root; else the top-level folder."""
+    """Nearest ancestor of `near` that holds a package manifest, other than the repo root; else the repo root ('')."""
     parts = Path(near).parts[:-1]
     for i in range(len(parts), 0, -1):
         d = "/".join(parts[:i])
         if any((root / d / m).exists() for m in ("package.json", "pyproject.toml", "setup.py", "pom.xml", "build.gradle")):
             return d
-    return parts[0] if parts else ""
+    return ""
 
 
 def nearest_test(ctx, near: str) -> tuple[str, list[str]]:

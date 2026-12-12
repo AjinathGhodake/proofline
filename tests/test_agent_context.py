@@ -120,3 +120,11 @@ def test_compact_keeps_head_and_tail_and_stubs_middle():
 def test_compact_noop_under_budget():
     msgs = [sys_msg(), opening()] + turn(0, 100)
     assert compact(msgs, budget_tokens=6000) == msgs
+
+
+def test_nearest_test_root_layout_sees_top_level_tests(tmp_path):
+    _write(tmp_path, "pyproject.toml", "")
+    _write(tmp_path, "proofline/x.py", "x = 1\n")
+    _write(tmp_path, "tests/test_x.py", "from proofline import x\n")
+    _git(tmp_path)
+    assert nearest_test(Ctx(tmp_path), "proofline/x.py")[0] == "tests/test_x.py"

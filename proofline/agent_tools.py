@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import fnmatch
 import shlex
 import re
 from dataclasses import dataclass
@@ -120,7 +121,9 @@ class Toolbox:
             return self._bad(f"{p} does not exist (use ls or grep to find the right path)")
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
         start = max(1, int(args.get("start") or 1))
-        chunk = lines[start - 1:start - 1 + READ_LINES]
+        last = args.get("end")
+        stop = min(int(last), start - 1 + READ_LINES) if last not in (None, "") else start - 1 + READ_LINES
+        chunk = lines[start - 1:max(stop, start - 1)]
         if not chunk:
             return self._bad(f"{p} has {len(lines)} lines; start={start} is past the end")
         end = start - 1 + len(chunk)
@@ -141,6 +144,8 @@ class Toolbox:
             scope, err = self._rel(args.get("path") or args.get("dir"))
             if err:
                 return err
+        glob = str(args.get("glob") or "").strip()
+        pats = [glob, glob.replace("**/", "")] if glob else []
         hits, total = [], 0
         for rel in self.ctx.files():
             try:
@@ -148,6 +153,8 @@ class Toolbox:
             except (ValueError, OSError):
                 continue
             if scope not in ("", ".") and rel != scope and not rel.startswith(scope.rstrip("/") + "/"):
+                continue
+            if pats and not any(fnmatch.fnmatchcase(rel, g) for g in pats):
                 continue
             try:
                 text = (Path(self.ctx.root) / rel).read_text(encoding="utf-8")

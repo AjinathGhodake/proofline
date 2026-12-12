@@ -7,8 +7,8 @@ $requirements
 FILES TO LOOK AT FIRST: $files
 
 ACTIONS (one per reply, as a JSON object with an "action" key):
-- {"action": "read", "path": "src/a.py", "start": 1, "end": 200}   read up to 200 lines of a file
-- {"action": "grep", "pattern": "regex", "glob": "src/**/*.py"}   search file contents (glob is optional)
+- {"action": "read", "path": "src/a.py", "start": 1, "end": 200}   read lines start..end of a file (start and end optional; at most 200 lines per read)
+- {"action": "grep", "pattern": "regex", "glob": "src/**/*.py"}   search file contents; "glob" (optional, e.g. "apps/web/**/*.tsx" or "*.py") limits the files searched, "path" (optional) limits to a folder
 - {"action": "ls", "dir": "src"}   list a directory
 - {"action": "edit", "path": "src/a.py", "old": "exact existing text", "new": "replacement"}   replace text that is in the file exactly once
 - {"action": "write", "path": "src/new.py", "content": "whole file"}   create or overwrite a file
