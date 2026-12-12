@@ -97,9 +97,15 @@ def make_repo(root: Path):
         subprocess.run(cmd, cwd=root, check=True, env=env)
 
 
-def test_full_run_with_change_request(tmp_path):
+def test_full_run_with_change_request(tmp_path, monkeypatch):
+    from test_floor import board
+    scoreboard, posts = board()
+    monkeypatch.setenv("FACTORY_TOKEN", "ft_test")
     repo = tmp_path / "repo"
     make_repo(repo)
+    (repo / "README.md").write_text("# calc\n\nA tiny calculator.\n")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "readme"], cwd=repo, check=True)
     inbox = tmp_path / "inbox"
     state = {"inbox": str(inbox)}
     srv = serve(state)
@@ -107,8 +113,8 @@ def test_full_run_with_change_request(tmp_path):
     py = sys.executable
     cfg = {
         "run": {"repo": str(repo), "brief": str(tmp_path / "BRIEF.md"), "budget_minutes": 4, "stop_new_tasks_min": 2,
-                "final_gate_min": 1.8, "force_finalize_min": 0.5, "run_dir": str(tmp_path / "run"),
-                "author_name": "Proofline Test", "author_email": "t@example.com"},
+                "final_gate_min": 1.8, "force_finalize_min": 0.5, "run_dir": str(tmp_path / "run")},
+        "report": {"floor": {"url": f"http://127.0.0.1:{scoreboard.server_port}/v1/events"}},
         "models": {"endpoints": [{"name": "fake", "base_url": f"http://127.0.0.1:{srv.server_port}/v1"}],
                    "roles": {"plan": ["fake/fake-coder"], "edit": ["fake/fake-coder"]}, "retries": 2},
         "exec": {"install": "", "test": f"{py} -m pytest -q -rfE -p no:cacheprovider",
@@ -134,19 +140,32 @@ def test_full_run_with_change_request(tmp_path):
     assert st["final"]["regressions"] == []
     assert st["final"]["tests"]["passed"] == 3
 
-    rep = json.loads((repo / "factory-run" / "report.json").read_text())
+    rep = json.loads((repo / "factory-logs" / "report.json").read_text())
     assert rep["verdict"] == "PASS" and rep["human_interventions"] == 0
-    assert verify_chain(repo / "factory-run" / "events.jsonl")["ok"]
+    assert verify_chain(repo / "factory-logs" / "events.jsonl")["ok"]
     log = subprocess.run(["git", "log", "--format=%s"], cwd=repo, capture_output=True, text=True).stdout
     assert "T01 [R1] Add subtract" in log and "proofline: run report" in log
     assert "Co-authored-by" not in log
+    authors = set(subprocess.run(["git", "log", "--format=%an <%ae>"], cwd=repo, capture_output=True,
+                                 text=True).stdout.split("\n")) - {""}
+    authors -= {"t <t@t>"}
+    assert authors == {"Proofline Factory <proofline-factory@users.noreply.github.com>"}
+    fm = (repo / "FACTORY.md").read_text()
+    assert "How the factory works" in fm and "How it tested its own work" in fm and "Decisions" in fm and "got stuck" in fm
+    readme = (repo / "README.md").read_text()
+    assert readme.startswith("# calc") and "proofline:feature:start" in readme and "R2" in readme
+    tracked = subprocess.run(["git", "ls-files"], cwd=repo, capture_output=True, text=True).stdout
+    assert "FACTORY.md" in tracked and "factory-logs/transcripts/" in tracked
+    scoreboard.shutdown()
+    done = [p for p in posts if p["type"] == "done"]
+    assert len(done) == 1 and done[0]["message"].startswith("PASS") and done[0]["auth"] == "Bearer ft_test"
     tags = subprocess.run(["git", "tag"], cwd=repo, capture_output=True, text=True).stdout
     assert "proofline/final" in tags and "proofline/cp-1" in tags
-    v = subprocess.run(["sh", "factory-run/verify.sh"], cwd=repo, capture_output=True, text=True)
+    v = subprocess.run(["sh", "factory-logs/verify.sh"], cwd=repo, capture_output=True, text=True)
     assert v.returncode == 0, v.stdout + v.stderr
     assert "chain OK" in v.stdout and "3 passed" in v.stdout
     # tamper with the committed evidence: verify must fail
-    ev = repo / "factory-run" / "events.jsonl"
+    ev = repo / "factory-logs" / "events.jsonl"
     ev.write_text(ev.read_text().replace('"phase.plan"', '"phase.PLAN"', 1))
-    v2 = subprocess.run(["sh", "factory-run/verify.sh"], cwd=repo, capture_output=True, text=True, env=dict(os.environ, SKIP_TESTS="1"))
+    v2 = subprocess.run(["sh", "factory-logs/verify.sh"], cwd=repo, capture_output=True, text=True, env=dict(os.environ, SKIP_TESTS="1"))
     assert v2.returncode != 0

@@ -1,10 +1,10 @@
 # Proofline
 
-A hands-off AI software factory for **free, open models**. It takes an existing repo and a problem statement, then plans, builds test-first, verifies and reports on its own. It absorbs a change request mid-run, and it leaves a report and an evidence trail the judges can check in two minutes.
+A hands-off AI software factory for **free, open models**. It takes an existing repo and a problem statement, then plans, builds test-first, verifies and reports on its own. It picks up new stories (GitHub issues) mid-run, reports live status to an HTTP scoreboard, and leaves `FACTORY.md`, an updated README and a full evidence trail (`factory-logs/`) in the repo it worked on.
 
 Code owns the control flow, and the model only fills small slots that are checked against a schema. Tests are the ground truth: a task is done only when the gates say so, never because the model says so.
 
-Design and reasoning: [`docs/design.md`](docs/design.md).
+How to run it, start a job and follow it through each stage: [`INSTRUCTION.md`](INSTRUCTION.md).
 
 ## Quickstart
 
@@ -31,7 +31,7 @@ cp factory.example.yaml factory.yaml   # then edit repo, brief, models
 | checkpoint | Each verified green commit is tagged `proofline/cp-N` and pushed, and an interim report is written | no |
 | change request | Polled every few seconds, applied between tasks. The requirements are diffed (v1 to v2); affected tasks go stale and new tasks jump the queue | yes, schema-checked |
 | final | Full suite against the baseline, one repair round, otherwise revert to the last green tag. Tagged `proofline/final` | maybe 1 |
-| report | `factory-run/` committed: `RUN_REPORT.html`, `RUN_REPORT.md`, `report.json`, hash-chained `events.jsonl`, `llm_calls.jsonl`, `spec/`, `manifest.json`, `verify.sh` | no |
+| report | `FACTORY.md` (how it worked, how it checked itself, decisions, where it got stuck), a README section for the feature, and `factory-logs/` committed: `RUN_REPORT.html`, `RUN_REPORT.md`, `report.json`, hash-chained `events.jsonl`, `llm_calls.jsonl`, every prompt and reply in `transcripts/`, `spec/`, `manifest.json`, `verify.sh`. Then `done` is sent to the scoreboard | no |
 
 **Change requests** come in from any of these, all polled:
 - a file dropped in `cr.inbox`, which is the declared manual fallback
@@ -53,52 +53,12 @@ When every task is done early, the factory keeps polling for the CR until the st
 
 ## Evidence
 
-- `sh factory-run/verify.sh` recomputes the hash chain and checks the manifest. Then it re-runs the test suite. It needs no model and no network.
+- `sh factory-logs/verify.sh` recomputes the hash chain and checks the manifest. Then it re-runs the test suite. It needs no model and no network.
 - `SKIP_TESTS=1` checks only the chain and the manifest.
 - `TEST_CMD=...` overrides the test command.
 - Any edit to `events.jsonl` breaks the chain, and the tests prove it.
 
-Commits are `T03 [R2] <title> (tests: N passed, ...)`, carry no AI trailers, and are authored as `run.author_name`.
-
-## Event day (Sat 12 Dec)
-
-**9:30 AM, before the kickoff**
-- [ ] Plugged in. Personal-account apps quit. Wi-Fi works: if the captive portal fails, use DHCP DNS, or the hotspot.
-- [ ] `cd ~/workspace/Proofline && git pull && uv sync --extra dev && .venv/bin/python -m pytest -q` (expect all green).
-- [ ] `echo $DOCKER_CONTEXT`. `run.sh` forces `desktop-linux` for docker mode. Never use `anvil` here.
-
-**10:00 AM kickoff: ask these and write down the answers**
-1. May factory code be prepared beforehand? Is AI-assisted coding allowed during the build window?
-2. Shared models: endpoint URL, API format, key, model names, context length, rate limits. Same at 2:30 PM?
-3. How does the change request arrive: file, issue, push to upstream, or message? May the factory poll for it?
-4. Where does it run (own laptop?), what counts as "hands-off", and are automatic restarts OK?
-5. Reporting protocol: format, destination, code standards, how judges verify, and how to submit.
-
-**10:30 AM to 2:00 PM**
-- [ ] Fill `models` in `factory.yaml`, then run `proofline doctor` and `proofline probe`. Put the model with `json=true` and the best edit mode first.
-- [ ] Qwen3 on vLLM: `extra_body: {chat_template_kwargs: {enable_thinking: false}}`. On Ollama: `extra_body: {reasoning_effort: none}`.
-- [ ] Wire the CR source (`cr.git_ref` with `git_remotes`, `gh_repo`, `urls`, or the inbox).
-- [ ] Adapt `proofline/report.py` / `RUN_REPORT.md` to the official reporting protocol if needed.
-- [ ] Tune `proofline/prompts/*.md` on the real model (transcripts are in `<run_dir>/transcripts/`).
-- [ ] Dry run on a public repo with a fake CR in the inbox. **Freeze at 2:00 PM.**
-
-**2:30 PM**
-- [ ] Fork, clone, paste the problem statement into `BRIEF.md`, set `run.repo` and `hard_stop: "16:30"`.
-- [ ] Start the screen recording (with a clock visible), then run `./run.sh factory.yaml --fresh`. **Hands off.**
-- [ ] Watch with `.venv/bin/python -m proofline status factory.yaml` from another terminal (read-only).
-
-**4:30 PM:** open `factory-run/RUN_REPORT.html` and run `sh factory-run/verify.sh`.
-
-## Finals (4 minutes)
-
-| Time | What to show |
-|---|---|
-| 0:00 | Result in one sentence, then open the report. |
-| 0:25 | Verdict bar, tests before and after, chain head, interventions = 0. |
-| 1:15 | Timeline, one self-correction, the CR panel. |
-| 2:15 | `git log --oneline` and `./verify.sh` live. |
-| 2:55 | `factory.yaml`: swap the model in one line; guardrails. |
-| 3:35 | Gaps, then "give us a client repo and a week". |
+Commits are `T03 [R2] <title> (tests: N passed, ...)`, carry no AI trailers, and are authored by the factory's own git identity (`run.author_name`, default `Proofline Factory`).
 
 ## Layout
 
@@ -113,8 +73,13 @@ proofline/
   cr.py            change-request watcher (inbox, git, URL, GitHub issues)
   toolchain.py     detect install/test/lint; parse pytest/jest/vitest/mocha/node:test/maven/go output
   repo.py          git helpers, repo map, keyword grep
-  report.py        report.json, HTML, Markdown, manifest, verify.sh
-  watchdog.py      separate process: stale kill + deadline finalize
+  report.py        report.json, HTML, Markdown, manifest, verify.sh, FACTORY.md, README section
+  floor.py         live status to an HTTP scoreboard: pipeline, heartbeats, done
+  watchdog.py      separate process: stale kill, deadline finalize, scoreboard heartbeats
   prompts/*.md     every prompt, editable on site
 run.sh             supervisor (doctor, watchdog, restarts, caffeinate, stdin closed)
 ```
+
+## Licence
+
+MIT, see [LICENSE](LICENSE).

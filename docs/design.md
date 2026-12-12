@@ -66,7 +66,7 @@ Components (Python 3.12, `uv`, under 8 dependencies, wheels cached tonight):
 - `doctor`: checks the Docker context, sleep prevention, disk, endpoint reachability, and the dependency cache.
 - `watchdog.py`: separate process.
 
-State on disk, committed to the fork under `factory-run/`:
+State on disk, committed to the fork under `factory-logs/`:
 - `events.jsonl`, `llm_calls.jsonl`, `baseline.json`, `spec/`, `manifest.json`, `verify.sh`, `RUN_REPORT.html`.
 
 ## 4. The run loop (2:30 PM start, 4:30 PM hard stop)
@@ -133,7 +133,7 @@ Build each item in this order, about 1 hour total:
 
 ## 6. Evidence and report the judges see, and the 4-minute finals script
 
-**Artifacts** (committed under `factory-run/`):
+**Artifacts** (committed under `factory-logs/`):
 - `RUN_REPORT.html`: static, no network, opens by double-click.
 - `events.jsonl`: hash-chained, with `prev_hash` on every line.
 - `verify.sh`: recomputes the chain, re-runs the tests at the final tag, and prints OK. It must work offline, take seconds, and not need the LLM.

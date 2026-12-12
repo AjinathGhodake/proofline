@@ -1,15 +1,14 @@
-# Proofline factory config. Copy to factory.yaml (gitignored) and fill in at kickoff.
+# Proofline factory config. Copy to factory.yaml (gitignored) and fill in.
 run:
-  repo: ../target-fork            # the forked repo, already cloned
-  brief: ./BRIEF.md               # the problem statement, pasted verbatim at 2:30 PM
-  hard_stop: "16:30"              # local time; the factory stops new work 30 min before
-  push: true                      # push at every green checkpoint and at the end
+  repo: ../target                 # the repository to work on, already cloned (private is fine: use gh auth / a token)
+  brief: ./BRIEF.md               # the problem statement, pasted verbatim
+  hard_stop: "16:30"              # local time the code freezes; new work stops 30 min before, report 8 min before
+  push: true                      # push main at every green checkpoint and at the end
   remote: origin
-  author_name: Ajinath Ghodake
-  author_email: ajinath.ghodake@coditas.com
+  # author_name / author_email default to "Proofline Factory" <proofline-factory@users.noreply.github.com>
 
 models:
-  # Fill in from the kickoff. Any OpenAI-compatible endpoint works (vLLM, Ollama, OpenRouter, Groq, NIM...).
+  # Any OpenAI-compatible endpoint works (vLLM, Ollama, OpenRouter, Groq, NIM, ...). Switching is one line.
   endpoints:
     - name: shared
       base_url: http://REPLACE-ME:8000/v1
@@ -21,23 +20,25 @@ models:
   max_concurrency: 2              # halves itself on HTTP 429, creeps back up after successes
   timeout_s: 180
   max_tokens: 4096
-  context_tokens: 32768           # set from `proofline probe` / the organizers
+  context_tokens: 32768           # set from `proofline probe`
 
 exec:
-  mode: host                      # host | docker (docker uses exec.image on context desktop-linux)
+  mode: host                      # host | docker
   image: null
-  install: auto                   # or an explicit command
-  test: auto
-  test_one: auto                  # template with {files}
+  install: auto                   # or explicit, e.g. "pnpm install && docker compose up -d && pnpm db:reset"
+  test: auto                      # pnpm workspaces: runs each package's own test script
+  test_one: auto
+  lint: auto                      # e.g. "pnpm -r --if-present typecheck" to gate every task on types
+  lint_blocking: false
 
-cr:
-  inbox: ~/proofline-inbox        # declared manual fallback: drop the CR text here as a file
-  git_ref: null                   # e.g. upstream/main if the CR is pushed to the original repo
-  git_remotes: []                 # e.g. [{name: upstream, url: https://github.com/org/repo.git}]
+cr:                               # new stories arriving during the run
+  gh_repo: null                   # "owner/repo": new GitHub issues become change requests
+  inbox: ~/proofline-inbox        # manual fallback: drop a story here as a file
+  git_ref: null
+  git_remotes: []
   urls: []
-  gh_repo: null                   # e.g. org/repo to watch new issues
   poll_s: 10
-  expect_count: 1
+  expect_count: 99                # keep watching for new stories until new work stops (stories are worth points)
 
 tasks:
   max_attempts: 3
@@ -46,4 +47,9 @@ tasks:
 
 report:
   title: Proofline run report
-  team: Aj
+  team: ""
+  floor:                          # live status board; off unless url and the token env var are set
+    url: null                     # e.g. http://SERVER:8787/v1/events
+    token_env: FACTORY_TOKEN
+    interval_s: 60
+    deploy_url: null

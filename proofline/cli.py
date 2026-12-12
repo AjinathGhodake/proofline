@@ -6,7 +6,7 @@
   watchdog  the separate watchdog process (started by run.sh)
   finalize  force the report from the last green checkpoint
   report    re-render the report from the run state
-  verify    verify the event chain and manifest in the repo's factory-run/
+  verify    verify the event chain and manifest in the repo's factory-logs/
   status    one-screen status of the current run
   note      append an event (used by run.sh for supervisor restarts)
   is-done   exit 0 if the run is finished or finalizing
@@ -82,8 +82,15 @@ def cmd_doctor(a):
             ok &= _check(False, "docker reachable", str(e))
         ok &= _check(bool(ex.get("image")), "exec.image set for docker mode", ex.get("image") or "")
     else:
-        if os.environ.get("DOCKER_CONTEXT") == "anvil":
-            _check(False, "DOCKER_CONTEXT is 'anvil' (unreachable off the tailnet)", "not used in host mode", critical=False)
+        try:  # the repo's own docker compose (e.g. its database) must reach a local daemon
+            p = subprocess.run(["docker", "context", "inspect", "--format", "{{.Endpoints.docker.Host}}"],
+                               capture_output=True, text=True, timeout=10)
+            host = p.stdout.strip()
+            if host.startswith(("ssh://", "tcp://")):
+                _check(False, f"docker context points at a remote host ({host.split('@')[-1]})",
+                       "set DOCKER_CONTEXT to a local context if the repo starts containers", critical=False)
+        except Exception:
+            pass
     if (repo / ".git").exists():
         from .toolchain import detect, have
         tc = detect(repo, ex)
@@ -191,13 +198,13 @@ def cmd_report(a):
     from .report import write_pack
     ctx = Ctx(cfg)
     r = write_pack(ctx, ctx.state.get("final"))
-    print(f"verdict {r['verdict']}; {ctx.root / 'factory-run' / 'RUN_REPORT.html'}")
+    print(f"verdict {r['verdict']}; {ctx.root / 'factory-logs' / 'RUN_REPORT.html'}")
 
 
 def cmd_verify(a):
     target = Path(a.config)
     repo = Path(_cfg(target)["run"]["repo"]) if target.suffix in (".yaml", ".yml") else target
-    vs = repo / "factory-run" / "verify.sh"
+    vs = repo / "factory-logs" / "verify.sh"
     if not vs.exists():
         sys.exit(f"{vs} not found")
     return subprocess.call(["sh", str(vs)], env=dict(os.environ, SKIP_TESTS="1" if a.no_tests else "0"))

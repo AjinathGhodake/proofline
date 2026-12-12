@@ -75,7 +75,7 @@ class Git:
     def reset_to(self, sha: str):
         self.clear_lock()
         self("reset", "-q", "--hard", sha)
-        self("clean", "-fdq", "-e", "factory-run")
+        self("clean", "-fdq", "-e", "factory-logs")
 
     def tag(self, name: str, sha: str | None = None):
         self("tag", "-f", name, *([sha] if sha else []))
@@ -98,7 +98,7 @@ class Git:
 
 
 SKIP_DIRS = {"node_modules", ".venv", "venv", "env", "dist", "build", ".git", "__pycache__", "target", ".next",
-             "coverage", "vendor", ".idea", ".vscode", ".pytest_cache", ".mypy_cache", "factory-run", ".gradle", "out"}
+             "coverage", "vendor", ".idea", ".vscode", ".pytest_cache", ".mypy_cache", "factory-logs", ".gradle", "out"}
 TEXT_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".go", ".rb", ".php", ".cs", ".kt",
             ".rs", ".vue", ".svelte", ".html", ".css", ".scss", ".sql", ".json", ".yaml", ".yml", ".toml", ".md",
             ".txt", ".cfg", ".ini", ".xml", ".gradle", ".sh", ".env.example", ".properties"}

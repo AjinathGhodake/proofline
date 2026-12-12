@@ -22,8 +22,8 @@ DEFAULTS = {
         "push": False,
         "remote": "origin",
         "run_dir": None,            # default ~/.proofline/runs/<repo name>
-        "author_name": None,
-        "author_email": None,
+        "author_name": "Proofline Factory",   # the factory commits under its own git name
+        "author_email": "proofline-factory@users.noreply.github.com",
         "no_verify": True,          # skip repo git hooks (they can hang a hands-off run)
     },
     "models": {
@@ -71,7 +71,24 @@ DEFAULTS = {
         "diff_cap_lines": 800,
         "whole_file_max_lines": 150,
     },
-    "report": {"title": "Proofline run report", "team": ""},
+    "report": {
+        "title": "Proofline run report", "team": "",
+        "floor": {                  # live scoreboard: POST {type: pipeline|heartbeat|stage_change|done} JSON events
+            "url": None,            # e.g. http://SERVER:8787/v1/events ; empty = off
+            "token_env": "FACTORY_TOKEN",
+            "interval_s": 60,
+            "repo_url": None,       # defaults to the git remote, credentials stripped
+            "deploy_url": None,
+        },
+    },
+    "context": {
+        # project rules for agents shipped inside dependencies (llms.txt). Added to every UI edit prompt.
+        "rules_globs": ["node_modules/@*/*/agents/llms.txt", "node_modules/*/agents/llms.txt",
+                        "*/*/node_modules/@*/*/agents/llms.txt", "*/*/node_modules/*/agents/llms.txt",
+                        "*/node_modules/@*/*/agents/llms.txt"],
+        "rules_max_chars": 9000,
+        "ui_exts": [".tsx", ".jsx", ".vue", ".svelte", ".css", ".scss"],
+    },
 }
 
 

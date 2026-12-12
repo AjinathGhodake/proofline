@@ -42,10 +42,10 @@ def test_watchdog_finalizes_at_deadline(tmp_path):
     assert elapsed < 90, f"took {elapsed:.0f}s"
     kinds = [json.loads(l)["kind"] for l in (tmp_path / "run" / "events.jsonl").read_text().splitlines()]
     assert "watchdog.deadline" in kinds and "watchdog.finalize" in kinds
-    assert (repo / "factory-run" / "RUN_REPORT.html").exists()
-    rep = json.loads((repo / "factory-run" / "report.json").read_text())
+    assert (repo / "factory-logs" / "RUN_REPORT.html").exists()
+    rep = json.loads((repo / "factory-logs" / "report.json").read_text())
     assert rep["verdict"] in ("PARTIAL", "PASS", "FAIL")
     assert any("watchdog" in x for x in rep["limitations"])
     # the half-done CR task was discarded: the tree is the last green checkpoint plus the evidence commit
-    v = subprocess.run(["sh", "factory-run/verify.sh"], cwd=repo, capture_output=True, text=True)
+    v = subprocess.run(["sh", "factory-logs/verify.sh"], cwd=repo, capture_output=True, text=True)
     assert v.returncode == 0, v.stdout + v.stderr

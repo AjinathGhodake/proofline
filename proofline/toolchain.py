@@ -56,6 +56,14 @@ def detect(root, ex: dict) -> dict:
         tc.update(lang="node", framework=fw, install=inst,
                   test="npm test --silent" if script else one.replace(" {files}", ""), test_one=one,
                   lint="npx eslint {files}" if has_eslint else "")
+        pkgs = _workspace_packages(root)
+        if pkgs and (root / "pnpm-lock.yaml").exists():
+            # pnpm monorepo: run each package's own test script (it may load env, start setup), filtered to the files.
+            fws = {d: _pkg_framework(root / d) for d in pkgs}
+            if fw == "npm":
+                fw = next((f for f in fws.values() if f != "npm"), "npm")
+            tc.update(framework=fw, test="CI=1 pnpm test" if script else "CI=1 pnpm -r --if-present test",
+                      test_one="{pnpm_pkgs}", workspace=[d for d in pkgs if fws[d] != "npm"] or pkgs)
     elif any((root / f).exists() for f in ("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile")) \
             or list(root.glob("*.py")):
         py = tc["py"]
@@ -101,8 +109,53 @@ def detect(root, ex: dict) -> dict:
     return tc
 
 
+def _workspace_packages(root: Path) -> list[str]:
+    """Package dirs of a pnpm/npm workspace (relative), from pnpm-workspace.yaml or package.json workspaces."""
+    globs = []
+    ws = root / "pnpm-workspace.yaml"
+    if ws.exists():
+        globs = re.findall(r"^\s*-\s*['\"]?([^'\"\n#]+?)['\"]?\s*$", ws.read_text(encoding="utf-8", errors="replace"), re.M)
+    else:
+        try:
+            w = json.loads(_read(root, "package.json")).get("workspaces") or []
+            globs = w.get("packages", []) if isinstance(w, dict) else w
+        except (json.JSONDecodeError, AttributeError):
+            globs = []
+    out = []
+    for g in globs:
+        if g.startswith("!"):
+            continue
+        for d in sorted(root.glob(g.rstrip("/"))):
+            if (d / "package.json").exists() and "node_modules" not in d.parts:
+                out.append(str(d.relative_to(root)))
+    return out
+
+
+def _pkg_framework(d: Path) -> str:
+    try:
+        pkg = json.loads((d / "package.json").read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return "npm"
+    deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
+    script = (pkg.get("scripts") or {}).get("test", "")
+    return "vitest" if "vitest" in script or "vitest" in deps else "jest" if "jest" in script or "jest" in deps else "npm"
+
+
 def test_one_cmd(tc: dict, files: list[str]) -> str:
     tpl = tc.get("test_one") or tc.get("test") or ""
+    if tpl == "{pnpm_pkgs}":
+        ws = sorted(tc.get("workspace") or [], key=len, reverse=True)
+        owners: dict[str, list[str]] = {}
+        for f in files:
+            d = next((w for w in ws if f.startswith(w.rstrip("/") + "/")), None)
+            if d:  # vitest/jest filters match paths relative to the package, not the repo
+                owners.setdefault(d, []).append(f[len(d.rstrip("/")) + 1:])
+        if not owners:
+            return tc.get("test") or ""
+        cmds = [f"CI=1 pnpm --filter ./{d} run test " + " ".join(shlex.quote(x) for x in fs) for d, fs in owners.items()]
+        if len(cmds) == 1:
+            return cmds[0]
+        return "rc=0; " + " ".join(f"{c} || rc=1;" for c in cmds) + " exit $rc"
     if "{classes}" in tpl:
         classes = ",".join(Path(f).stem for f in files)
         return tpl.replace("{classes}", classes)
@@ -127,8 +180,22 @@ def have(binary: str) -> bool:
 
 # --------------------------------------------------------------- result parsing
 
+ANSI = re.compile(r"\x1b\[[0-9;?]*[ -/]*[@-~]")
+
+
 def parse_results(out: str, code: int) -> dict:
     r = {"passed": 0, "failed": 0, "errors": 0, "skipped": 0, "failing": [], "parsed": False, "code": code}
+    out = ANSI.sub("", out)
+    # vitest, one summary per package when a workspace runs them (pnpm may prefix lines with "<pkg> test: ")
+    vt = re.findall(r"^(?:\S+ [\w:.-]+: )?\s*Tests\s+(\d+ (?:failed|passed|skipped|todo).*\(\d+\))\s*$", out, re.M)
+    if vt:
+        for line in vt:
+            for n, k in re.findall(r"(\d+) (failed|passed|skipped|todo)", line):
+                r[{"todo": "skipped"}.get(k, k)] += int(n)
+        r["failing"] = sorted(set(x.strip() for x in re.findall(
+            r"^(?:\S+ [\w:.-]+: )?\s*(?:×|✗|FAIL)\s+(.+?)(?:\s+\d+ms)?$", out, re.M)))[:200]
+        r["parsed"] = True
+        return r
     tail = "\n".join(out.splitlines()[-60:])
     # pytest summary: "3 failed, 10 passed, 1 skipped in 0.5s"
     m = re.findall(r"(\d+) (passed|failed|errors?|skipped|xfailed|xpassed|deselected)", tail)

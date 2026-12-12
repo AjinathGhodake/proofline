@@ -143,7 +143,7 @@ def render_md(r: dict) -> str:
     L += ["", "## Integrity", f"- Event chain: {'OK' if i['chain_ok'] else 'BROKEN'} ({i['events']} events), head `{i['chain_head']}`",
           f"- Start SHA `{r['start_sha']}` → final `{r['final_sha']}` (tag `{r.get('final_tag')}`)",
           f"- Config hash `{i['config_hash']}`; endpoint allowlist: {', '.join(i['endpoint_allowlist'] or [])}",
-          "- Verify: `sh factory-run/verify.sh`"]
+          "- Verify: `sh factory-logs/verify.sh`"]
     if r["limitations"]:
         L += ["", "## Limitations", *[f"- {x}" for x in r["limitations"]]]
     return "\n".join(L) + "\n"
@@ -239,7 +239,7 @@ def render_html(r: dict) -> str:
     H.append(f"<h2>Integrity</h2><p>Event chain: <b class={'PASS' if i['chain_ok'] else 'FAIL'}>{'OK' if i['chain_ok'] else 'BROKEN'}</b> "
              f"({i['events']} events) · head <code>{_e(i['chain_head'])}</code><br>Config hash <code>{_e(i['config_hash'])}</code> · "
              f"endpoint allowlist: <code>{_e(', '.join(i['endpoint_allowlist'] or []))}</code> · models: <code>{_e(', '.join(i['models'] or []))}</code><br>"
-             f"Supervisor restarts: {r['supervisor_restarts']} (automatic, not human)<br>Re-check everything offline: <code>sh factory-run/verify.sh</code></p></main>")
+             f"Supervisor restarts: {r['supervisor_restarts']} (automatic, not human)<br>Re-check everything offline: <code>sh factory-logs/verify.sh</code></p></main>")
     return "\n".join(H)
 
 
@@ -249,7 +249,7 @@ cd "$(dirname "$0")/.." || exit 1
 python3 - <<'PY'
 import hashlib, json, sys
 prev = "0" * 64; n = 0
-for i, line in enumerate(open("factory-run/events.jsonl", encoding="utf-8"), 1):
+for i, line in enumerate(open("factory-logs/events.jsonl", encoding="utf-8"), 1):
     if not line.strip():
         continue
     try:
@@ -260,7 +260,7 @@ for i, line in enumerate(open("factory-run/events.jsonl", encoding="utf-8"), 1):
     if rec["prev"] != prev or hashlib.sha256((prev + body).encode()).hexdigest() != h:
         print(f"CHAIN BROKEN at line {i}"); sys.exit(1)
     prev = h; n += 1
-m = json.load(open("factory-run/manifest.json"))
+m = json.load(open("factory-logs/manifest.json"))
 for f, digest in m["files"].items():
     if hashlib.sha256(open(f, "rb").read()).hexdigest() != digest:
         print(f"MANIFEST MISMATCH: {f}"); sys.exit(1)
@@ -277,9 +277,9 @@ sh -c "$TEST_CMD"
 
 
 def write_pack(ctx_like, final: dict | None = None) -> dict:
-    """Write everything into run_dir/pack and copy to <repo>/factory-run/. Returns the report dict."""
+    """Write everything into run_dir/pack and copy to <repo>/factory-logs/. Returns the report dict."""
     rd = Path(ctx_like.run_dir)
-    out = Path(ctx_like.root) / "factory-run"
+    out = Path(ctx_like.root) / "factory-logs"
     out.mkdir(exist_ok=True)
     shutil.copy2(rd / "events.jsonl", out / "events.jsonl")  # snapshot first, so report and chain agree
     r = build(ctx_like, final, out / "events.jsonl")
@@ -292,6 +292,8 @@ def write_pack(ctx_like, final: dict | None = None) -> dict:
             shutil.copy2(rd / n, out / n)
     if (rd / "spec").exists():
         shutil.copytree(rd / "spec", out / "spec", dirs_exist_ok=True)
+    if (rd / "transcripts").exists():  # every prompt and reply: the agent logs the judges read
+        shutil.copytree(rd / "transcripts", out / "transcripts", dirs_exist_ok=True)
     tc = (ctx_like.state.get("toolchain") or {}).get("test", "")
     vs = out / "verify.sh"
     vs.write_text(VERIFY_SH.replace("__TEST_CMD__", tc.replace('"', '\\"')), encoding="utf-8")
@@ -305,3 +307,90 @@ def write_pack(ctx_like, final: dict | None = None) -> dict:
     write_json(out / "manifest.json", {"chain_head": head, "start_sha": r["start_sha"], "final_sha": r["final_sha"],
                                        "config_hash": r["integrity"]["config_hash"], "files": files})
     return r
+
+
+README_START = "<!-- proofline:feature:start -->"
+README_END = "<!-- proofline:feature:end -->"
+
+
+def render_factory_md(r: dict) -> str:
+    """FACTORY.md for the target repo: how the factory works, how it checked itself, decisions, where it got stuck."""
+    b, f = r["baseline"], r.get("final_tests") or {}
+    u = r["usage"]
+    L = ["# FACTORY.md", "",
+         f"This change was built by **Proofline**, an automated software factory, with no human-written code. "
+         f"Verdict **{r['verdict']}**: {r['tasks_done']}/{r['tasks_total']} tasks done, "
+         f"{sum(1 for c in r['crs'] if c.get('status') == 'applied')} new stories applied, "
+         f"{r['human_interventions']} human interventions, wall time {r['wall_time']}.", "",
+         "## How the factory works", "",
+         "A deterministic state machine owns the control flow; language models only fill checked slots.", "",
+         "1. **Baseline**: install dependencies and run the existing test suite, twice if needed to spot flaky tests. "
+         "Those results are the bar nothing may fall below.",
+         "2. **Spec**: the problem statement becomes numbered requirements with acceptance criteria (schema-checked JSON).",
+         "3. **Plan**: requirements become small tasks, each tied to files and to one requirement.",
+         "4. **Build**, per task, test first: the model writes an acceptance test, which must FAIL on the old code; "
+         "then the model edits the code until that test passes. Every edit goes through gates (below). "
+         "A task gets up to three attempts with the failing output fed back.",
+         "5. **New stories**: the factory watches the repository's GitHub issues during the run. A new issue is diffed "
+         "against the current requirements (added / modified / removed), affected tasks are marked stale, and new tasks are planned.",
+         "6. **Checkpoints**: after verified tasks the full suite runs; green means tag + push, red means roll back to the last green commit.",
+         "7. **Final gate**: full suite against the baseline, one repair round, otherwise roll back to the last green checkpoint. "
+         "A separate watchdog process enforces the deadline and restarts a hung run.", "",
+         "## How it tested its own work", "",
+         "- The agent that writes the code is not the one that judges it: every change is accepted only by gates the model cannot talk its way past:",
+         "  syntax check, an anti-cheat guard (no deleted/skipped tests, no edits to the acceptance test while implementing), "
+         "the task's acceptance test, and the full suite compared with the baseline (no new failures).",
+         "- A test that passes on the old code is rejected as not testing anything. A test the model rewrites must still fail on the old code.",
+         f"- Baseline: {b.get('passed')} passed, {b.get('failed')} failed (`{b.get('cmd')}`).",
+         f"- Final: {f.get('passed')} passed, {f.get('failed')} failed; new failures vs baseline: {len(r['regressions'])}." if f
+         else "- Final: the final suite did not run.", ""]
+    L += ["## Decisions it made, and why", ""]
+    dec = [f"- Assumption (the brief did not say): {a}" for a in r["assumptions"]]
+    for c in r["crs"]:
+        if c.get("summary"):
+            dec.append(f"- New story {c['id']} ({c.get('source')}): {c['summary']}")
+    for t in r["tasks"]:
+        for n in t.get("notes") or []:
+            if "revised" in n or "contradict" in n:
+                dec.append(f"- {t['id']}: {n}")
+    L += dec or ["- No open questions: the brief was specific enough."]
+    L += ["", "## Where it got stuck, and what the human did", ""]
+    stuck = [f"- {t['id']} {t['title']}: {t['status']}. {'; '.join(t.get('notes') or [])[:300]}"
+             for t in r["tasks"] if t["status"] in ("blocked", "failed")]
+    stuck += [f"- {x}" for x in r["limitations"]]
+    L += stuck or ["- Nothing blocked."]
+    L += [f"- Automatic restarts by the supervisor: {r['supervisor_restarts']}.",
+          f"- Human interventions: {r['human_interventions']} (each one is logged as an event in `factory-logs/events.jsonl`).", "",
+          "## Cost", "",
+          f"{u['calls']} model calls, {u['prompt_tokens']} input + {u['completion_tokens']} output tokens:"]
+    L += [f"- `{m}`: {v['ok']} ok, {v['failed']} failed, {v['tokens']} tokens" for m, v in u["by_model"].items()]
+    L += ["", "## Trail", "",
+          "`factory-logs/` holds everything: `RUN_REPORT.md`/`.html`, the hash-chained `events.jsonl`, `llm_calls.jsonl`, "
+          "every prompt and reply under `transcripts/`, and the spec/requirement history under `spec/`. "
+          "`sh factory-logs/verify.sh` re-checks the event chain and re-runs the tests.", ""]
+    return "\n".join(L)
+
+
+def render_readme_section(r: dict) -> str:
+    live = [q for q in r["requirements"] if q.get("status") != "removed"]
+    L = [README_START, "## What was added (by the factory)", ""]
+    L += [f"- **{q['id']}** {q['text']}" for q in live]
+    tc = (r.get("toolchain") or {})
+    if tc.get("test"):
+        L += ["", f"Run the tests: `{tc['test']}`"]
+    L += ["", "How it was built and checked: see [FACTORY.md](FACTORY.md) and `factory-logs/`.", README_END]
+    return "\n".join(L)
+
+
+def write_handover(root, r: dict):
+    """Write FACTORY.md and the README section (replaced in place on re-runs)."""
+    root = Path(root)
+    (root / "FACTORY.md").write_text(render_factory_md(r), encoding="utf-8")
+    readme = next((root / p for p in ("README.md", "readme.md", "Readme.md") if (root / p).exists()), root / "README.md")
+    old = readme.read_text(encoding="utf-8") if readme.exists() else ""
+    sec = render_readme_section(r)
+    if README_START in old and README_END in old:
+        new = old.split(README_START)[0] + sec + old.split(README_END, 1)[1]
+    else:
+        new = old.rstrip() + ("\n\n" if old.strip() else "") + sec + "\n"
+    readme.write_text(new, encoding="utf-8")

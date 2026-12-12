@@ -20,7 +20,7 @@ FORBIDDEN = [
     (re.compile(r"^\.github/|(^|/)\.gitlab-ci\.yml$|(^|/)Jenkinsfile$|(^|/)azure-pipelines\.yml$"), "CI configuration is off limits"),
     (re.compile(r"(^|/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|poetry\.lock|uv\.lock|Pipfile\.lock|go\.sum|Cargo\.lock)$"), "lockfiles are off limits (no new dependencies)"),
     (re.compile(r"(^|/)\.env($|\.)(?!example)"), ".env files are off limits"),
-    (re.compile(r"^factory-run/"), "factory-run/ is the factory's evidence folder"),
+    (re.compile(r"^factory-logs/"), "factory-logs/ is the factory's evidence folder"),
     (re.compile(r"(^|/)(\.venv|node_modules)/"), "dependency folders are off limits"),
 ]
 

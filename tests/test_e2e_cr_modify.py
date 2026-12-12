@@ -112,4 +112,4 @@ def test_cr_changes_existing_behaviour(tmp_path):
     assert 'return "Hi " + name' in (repo / "greet.py").read_text()
     calls = [json.loads(l) for l in (tmp_path / "run" / "llm_calls.jsonl").read_text().splitlines()]
     assert any(not c["ok"] and "503" in c.get("error", "") for c in calls)
-    assert json.loads((repo / "factory-run" / "report.json").read_text())["verdict"] == "PASS"
+    assert json.loads((repo / "factory-logs" / "report.json").read_text())["verdict"] == "PASS"

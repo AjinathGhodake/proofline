@@ -252,3 +252,46 @@ def test_requirement_dedupe():
     r = {"requirements": [{"id": "R1", "text": "Borrow a book."}, {"id": "R2", "text": "Return a book"},
                           {"id": "R3", "text": "borrow a book"}]}
     assert [x["text"] for x in validate_reqs(r)["requirements"]] == ["Borrow a book.", "Return a book"]
+
+
+def test_agent_rules_only_for_ui_tasks(tmp_path):
+    from types import SimpleNamespace
+    from proofline import config as config_mod, worker
+    d = tmp_path / "apps" / "web" / "node_modules" / "@acme" / "ui-kit" / "agents"
+    d.mkdir(parents=True)
+    (d / "llms.txt").write_text("Use <Button variant=...>. Never pass className to kit components.\n")
+    events = []
+    ctx = SimpleNamespace(root=tmp_path, cfg={"context": config_mod.DEFAULTS["context"]},
+                          ev=SimpleNamespace(emit=lambda k, **d: events.append(k)))
+    worker._RULES_CACHE.clear()
+    assert worker.agent_rules(ctx, ["apps/api/src/routes.ts"]) == ""
+    txt = worker.agent_rules(ctx, ["apps/web/src/pages/List.tsx"])
+    assert "Never pass className" in txt and "PROJECT UI RULES" in txt
+    assert events == ["context.agent_rules"]
+
+
+def test_pnpm_workspace_detection_and_parsing(tmp_path):
+    import json as _j
+    from proofline.toolchain import detect, parse_results, test_one_cmd
+    (tmp_path / "package.json").write_text(_j.dumps({"name": "root", "scripts": {"test": "pnpm -r test"}}))
+    (tmp_path / "pnpm-lock.yaml").write_text("lockfileVersion: '9.0'\n")
+    (tmp_path / "pnpm-workspace.yaml").write_text("packages:\n  - 'apps/*'\n")
+    for d in ("api", "web"):
+        (tmp_path / "apps" / d).mkdir(parents=True)
+        (tmp_path / "apps" / d / "package.json").write_text(_j.dumps({"scripts": {"test": "vitest run"},
+                                                                      "devDependencies": {"vitest": "^4"}}))
+    tc = detect(tmp_path, {"mode": "host"})
+    assert tc["framework"] == "vitest" and tc["workspace"] == ["apps/api", "apps/web"]
+    assert tc["test"] == "CI=1 pnpm test"
+    cmd = test_one_cmd(tc, ["apps/web/src/List.test.tsx"])
+    assert cmd == "CI=1 pnpm --filter ./apps/web run test src/List.test.tsx"
+    two = test_one_cmd(tc, ["apps/api/a.test.ts", "apps/web/b.test.tsx"])
+    assert two == ("rc=0; CI=1 pnpm --filter ./apps/api run test a.test.ts || rc=1; "
+                   "CI=1 pnpm --filter ./apps/web run test b.test.tsx || rc=1; exit $rc")
+    out = ("apps/api test:  \x1b[32m✓\x1b[39m src/a.test.ts (3 tests) 12ms\n"
+           "apps/api test:       Tests  3 passed (3)\n"
+           "apps/web test:  × src/List.test.tsx > shows rows 30ms\n"
+           "apps/web test:       Tests  1 failed | 4 passed (5)\n")
+    r = parse_results(out, 1)
+    assert r["parsed"] and r["passed"] == 7 and r["failed"] == 1
+    assert r["failing"] == ["src/List.test.tsx > shows rows"]

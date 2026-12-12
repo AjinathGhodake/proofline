@@ -114,6 +114,41 @@ class TaskTimeout(Exception):
     pass
 
 
+_RULES_CACHE: dict = {}
+
+
+def agent_rules(ctx, paths) -> str:
+    """Rules for agents that ship inside a dependency (e.g. a UI kit's agents/llms.txt), for tasks that touch UI files."""
+    c = ctx.cfg.get("context") or {}
+    exts = tuple(c.get("ui_exts") or ())
+    if not exts or not any(str(p).endswith(exts) for p in paths):
+        return ""
+    key = str(ctx.root)
+    if key not in _RULES_CACHE:
+        found, seen = [], set()
+        for g in c.get("rules_globs") or []:
+            for f in sorted(ctx.root.glob(g)):
+                try:
+                    real = f.resolve()
+                except OSError:
+                    continue
+                if real in seen or ".pnpm" in f.parts:
+                    continue
+                seen.add(real)
+                found.append(f)
+        text = ""
+        for f in found[:2]:
+            body = f.read_text(encoding="utf-8", errors="replace")
+            text += f"\n### {f.relative_to(ctx.root)}\n{body}"
+        cap = int(c.get("rules_max_chars") or 9000)
+        _RULES_CACHE[key] = text[:cap]
+        if text:
+            ctx.ev.emit("context.agent_rules", files=[str(f.relative_to(ctx.root)) for f in found[:2]], chars=len(text[:cap]))
+    rules = _RULES_CACHE[key]
+    return ("\nPROJECT UI RULES (shipped by the UI library for agents; follow them exactly: use its components, "
+            "do not restyle them, do not invent props):" + rules + "\n") if rules else ""
+
+
 def _check_time(deadline: float):
     if time.time() > deadline:
         raise TaskTimeout()
@@ -333,6 +368,7 @@ def _run(ctx, t, base, kws, deadline) -> str:
         if removal:
             mode_hint += (" This task REMOVES behaviour: delete the code and the tests that check the removed behaviour"
                           " (you may edit or delete those tests). Leave no dead code.")
+        mode_hint += agent_rules(ctx, list(sel) + list(t["new_files"]))
         req = _reqs_for(ctx, t)[0]
         test_txt = "\n".join(f"### {p}\n```\n{c[:5000]}\n```" for p, c in (snapshot or {}).items()) or "(no new test; keep the existing test suite passing)"
         ctx.beat(f"{t['id']} edit {attempt}")

@@ -4,9 +4,11 @@ from __future__ import annotations
 
 import os
 import signal
+import threading
 import time
 from pathlib import Path
 
+from . import floor
 from .evidence import Evidence
 from .orchestrator import finalize, finalizing_flag
 from .util import read_json
@@ -41,6 +43,15 @@ def main(cfg: dict) -> int:
     rd = Path(cfg["run"]["run_dir"])
     stale_s = max(900.0, float(cfg["exec"]["test_timeout_s"]) + 300)
     ev = Evidence(rd, quiet=True)
+    rep = floor.Reporter(cfg)
+
+    def report_loop():  # on its own thread, so heartbeats keep going while the watchdog finalizes
+        while True:
+            rep.tick()
+            if (read_json(rd / "state.json", {}) or {}).get("phase") == "done":
+                return
+            time.sleep(5)
+    threading.Thread(target=report_loop, daemon=True, name="floor").start()
     while True:
         st = read_json(rd / "state.json", {}) or {}
         if st.get("phase") == "done":

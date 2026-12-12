@@ -16,7 +16,8 @@ from .evidence import Evidence
 from .llm import LLM
 from .protocol import extract_json
 from .repo import Git, list_files, repo_map
-from .report import write_pack
+from . import floor
+from .report import write_handover, write_pack
 from .spec import diff_requirements, make_requirements, plan_tasks, requirements_md
 from .toolchain import detect, is_test_path, wrap
 from .util import clock, read_json, run as run_cmd, trim_output, write_json
@@ -104,7 +105,7 @@ def effective_margins(cfg: dict, total_min: float) -> dict:
 def _start(ctx: Ctx):
     cfg, st = ctx.cfg, ctx.state
     started = time.time()
-    ctx.git.ensure_excludes([".venv/", "node_modules/", "__pycache__/", ".pytest_cache/", "factory-run/"])
+    ctx.git.ensure_excludes([".venv/", "node_modules/", "__pycache__/", ".pytest_cache/", "factory-logs/"])
     dirty = ctx.git.has_changes()
     if dirty:  # reverts use reset --hard: commit what was there so nothing of the user's is ever lost
         ctx.git.commit_all("proofline: snapshot of the working tree before the run")
@@ -490,19 +491,27 @@ def phase_report(ctx: Ctx, watcher=None):
     ctx.save()
     r = write_pack(ctx, st.get("final"))
     try:
+        write_handover(ctx.root, r)
+    except Exception as e:  # never lose the run over the handover docs
+        ctx.ev.emit("report.handover_error", error=str(e)[:200])
+    try:
         ctx.git.clear_lock()
-        ctx.git("add", "-f", "factory-run")
+        ctx.git("add", "-f", "factory-logs")
         ctx.git.commit_all(f"proofline: run report and evidence (verdict {r['verdict']}, {r['tasks_done']}/{r['tasks_total']} tasks)")
     except Exception as e:  # the report files still exist on disk even if the commit fails
         print(f"evidence commit FAILED: {e}", flush=True)
     if ctx.cfg["run"]["push"]:
         ok, err = ctx.git.push(ctx.cfg["run"]["remote"])
         print(f"push: {'ok' if ok else 'FAILED ' + err}", flush=True)
+    code = floor.send_done(ctx.cfg, f"{r['verdict']}: {r['tasks_done']}/{r['tasks_total']} tasks, "
+                                    f"{len(st.get('crs', []))} new stories, tests "
+                                    f"{((st.get('final') or {}).get('tests') or {}).get('passed')} passed")
+    ctx.ev.emit("floor.done", http=code)
     st["phase"] = "done"
     st["report_sha"] = ctx.git.head()
     ctx.save()
     print(f"\nProofline verdict: {r['verdict']} · {r['tasks_done']}/{r['tasks_total']} tasks · report: "
-          f"{ctx.root / 'factory-run' / 'RUN_REPORT.html'}", flush=True)
+          f"{ctx.root / 'factory-logs' / 'RUN_REPORT.html'}", flush=True)
 
 
 PHASES = {"baseline": phase_baseline, "spec": phase_spec, "plan": phase_plan, "tasks": phase_tasks,
@@ -524,7 +533,7 @@ def run(cfg: dict) -> int:
         raise SystemExit(128 + signum)
     signal.signal(signal.SIGTERM, on_term)
     if st.get("phase") == "done":
-        print("run already finished; see factory-run/RUN_REPORT.html")
+        print("run already finished; see factory-logs/RUN_REPORT.html")
         return 0
     if not st:
         _start(ctx)
