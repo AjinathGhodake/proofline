@@ -330,6 +330,15 @@ def ask_human(ctx: Ctx):
                     ctx.save()
                     time.sleep(2)
                     continue
+                if r.get("kind") not in ("answer", None) and not r.get("fallback"):  # a story, command or hint
+                    st.setdefault("answers_seen", []).append(ans)
+                    cr = _answer_cr(ans, r)
+                    try:
+                        apply_message(ctx, cr)
+                    except Exception as e:  # a story that failed to apply must not stop the wait
+                        _cr_failed(ctx, cr, e)
+                    time.sleep(2)
+                    continue
                 messages.record(ctx, _answer_cr(ans), r, "applied as the answer to the open questions")
                 st.setdefault("answers", []).append(ans)
                 st["assumptions"] = [f"Human answer to the open questions: {ans}"] + qs

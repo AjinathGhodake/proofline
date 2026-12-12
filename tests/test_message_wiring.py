@@ -542,3 +542,23 @@ def test_split_sub_tasks_carry_the_parent_hint_and_the_split_guidance(orch_env, 
     for s in subs:
         msg = opening_message(orch_env.ctx, s, "tests/test_x.py")
         assert "use the zebra helper" in msg and "parse before you format" in msg
+
+
+def test_ask_human_applies_a_hint_sent_as_an_answer_and_keeps_waiting(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["CSV per loan?"]
+    ctx.cfg["ask"]["wait_s"] = 60
+    orch_env.llm.script([route_json("hint", None, ["T04"], guidance="use renderRoutes"), route_json("answer")])
+    sleeps = []
+
+    def fake_sleep(s):
+        sleeps.append(s)
+        if len(sleeps) == 1:
+            write_answer(orch_env, "T04: use renderRoutes")
+        elif len(sleeps) == 3:
+            write_answer(orch_env, "yes, one CSV per loan")
+    monkeypatch.setattr(orchestrator.time, "sleep", fake_sleep)
+    ask_human(ctx)
+    assert task(orch_env, "T04")["guidance"] == ["use renderRoutes"]
+    assert ctx.state["answers"] == ["yes, one CSV per loan"]
+    assert len(orch_env.llm.calls) == 2
