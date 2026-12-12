@@ -358,6 +358,31 @@ class Snapshotter:
         }
 
 
+STALL_S = 180
+
+
+def apply_run_state(s: dict) -> dict:
+    """One answer to "is the factory running?" for the page. The phase in state.json is only where the run got to;
+    whether a run.sh is alive comes from Control. A stopped run must not show workers as busy."""
+    phase, c, hb = s.get("phase") or "idle", s.get("control"), s.get("heartbeat_age")
+    if c is not None:
+        alive = bool(c.get("running"))
+    else:  # no control (read-only view): trust a fresh heartbeat only
+        alive = phase not in ("idle", "done") and hb is not None and hb < 120
+    if c is not None and c.get("stopping"):
+        state = "stopping"
+    elif alive:
+        state = "stalled" if hb is not None and hb > STALL_S else "running"
+    else:
+        state = phase if phase in ("idle", "done") else "stopped"
+    s["run_state"] = state
+    if state in ("stopped", "idle", "done"):
+        for w in s.get("workers", []):
+            if w.get("status") != "idle":
+                w["status"], w["doing"] = "idle", ("factory stopped" if state == "stopped" else "")
+    return s
+
+
 PAGE = Path(__file__).parent / "web" / "index.html"
 HERE = Path(__file__).resolve().parent.parent
 TRANSCRIPT_RE = re.compile(r"^\d{4}-[A-Za-z0-9_.-]{1,80}\.json$")
@@ -967,7 +992,7 @@ def make_server(cfg: dict, host: str = "127.0.0.1", port: int = 8790) -> Threadi
                 elif path == "/api/snapshot":
                     s = snap.build()
                     s["control"] = control.status() if control else None
-                    self._json(200, s)
+                    self._json(200, apply_run_state(s))
                 else:
                     self._send(404, "text/plain", b"not found")
             except Exception as e:  # a broken snapshot must not kill the server
