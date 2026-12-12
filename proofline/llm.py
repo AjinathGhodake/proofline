@@ -158,6 +158,7 @@ class LLM:
         self.empty: dict[str, int] = {}
         self.last_reasoning_chars = 0
         self._started: set[str] = set()
+        self._tl = threading.local()  # per call: live tag/model and reasoning/loop-cut counts (calls may overlap)
 
     # -- routing
     def has_key(self, ref: str) -> bool:
@@ -244,7 +245,7 @@ class LLM:
             if tried:
                 break
             # every model's breaker is open: wait for the first to close instead of failing instantly
-            wake = min(b[1] for b in self.breaker.values() if b[1])
+            wake = min(b[1] for b in list(self.breaker.values()) if b[1])
             wait = max(1.0, wake - time.time())
             if self.deadline and time.time() + wait > self.deadline:
                 raise DeadlineHit("run deadline reached while all models were unavailable")
@@ -333,12 +334,12 @@ class LLM:
             msg = data["choices"][0].get("message") or {}
             text = msg.get("content") or ""
             finish = data["choices"][0].get("finish_reason") or ""
-            self.last_reasoning_chars = len(msg.get("reasoning") or msg.get("reasoning_content") or "")
+            self._meta()["reasoning"] = len(msg.get("reasoning") or msg.get("reasoning_content") or "")
             cut = find_loop(text)
             if cut is None:
                 cut = find_block_repeat(text)
             if cut is not None:
-                self.last_loop_cut = len(text) - cut
+                self._meta()["loop_cut"] = len(text) - cut
                 text = text[:cut]
                 finish = "length"
             return text, data.get("usage") or {}, finish
@@ -350,15 +351,22 @@ class LLM:
         finally:
             self._live_clear()
 
+    def _meta(self) -> dict:
+        """This thread's current call: reasoning characters and loop-cut size, read when the call is logged."""
+        m = getattr(self._tl, "meta", None)
+        if m is None:
+            m = self._tl.meta = {"reasoning": 0, "loop_cut": 0}
+        return m
+
     def _live_write(self, chars: int, started: float, parts=None):
         """Progress of the reply in flight, for `proofline ui`: tag, model, size and the redacted last ~400 characters
         of the reply; never keys or headers."""
         try:
             now = time.time()
-            if now - getattr(self, "_live_last", 0.0) < 1.0:
+            if now - getattr(self._tl, "live_last", 0.0) < 1.0:
                 return
-            self._live_last = now
-            tag, model = getattr(self, "_live_ctx", ("", ""))
+            self._tl.live_last = now
+            tag, model = getattr(self._tl, "live_ctx", ("", ""))
             atomic_write(self.run_dir / "live.json", json.dumps(
                 {"tag": tag, "model": model, "started": round(started, 3), "chars": chars,
                  "est_tokens": chars // 4, "ts": round(now, 3),
@@ -368,7 +376,7 @@ class LLM:
 
     def _live_clear(self):
         try:
-            self._live_last = 0.0
+            self._tl.live_last = 0.0
             (self.run_dir / "live.json").unlink(missing_ok=True)
         except Exception:
             pass
@@ -396,7 +404,7 @@ class LLM:
                 finish = ch["finish_reason"]
             reasoning = delta.get("reasoning") or delta.get("reasoning_content")
             if reasoning:
-                self.last_reasoning_chars += len(reasoning)
+                self._meta()["reasoning"] += len(reasoning)
             if delta.get("content"):
                 parts.append(delta["content"])
                 size += len(delta["content"])
@@ -408,7 +416,7 @@ class LLM:
                     if cut is None:
                         cut = find_block_repeat(text)
                     if cut is not None:
-                        self.last_loop_cut = len(text) - cut
+                        self._meta()["loop_cut"] = len(text) - cut
                         return text[:cut], {}, "length"
             now = time.time()
             if now - last_beat > 20:
@@ -423,7 +431,7 @@ class LLM:
     def _call(self, ref, messages, max_tokens, temperature, tag, has_fallback: bool = False,
               cache_salt: str = "") -> Reply:
         ep_name, model = ref.split("/", 1)
-        self._live_ctx = (tag, ref)
+        self._tl.live_ctx = (tag, ref)
         ep = self.endpoints[ep_name]
         url = ep["base_url"].rstrip("/") + ep.get("path", "/chat/completions")
         host = urlparse(url).hostname
@@ -468,11 +476,10 @@ class LLM:
                 with self.limiter:
                     req = urllib.request.Request(url, data=data_bytes, headers=headers, method="POST")
                     kw = {"context": self.ctx} if url.startswith("https") else {}
-                    self.last_loop_cut = 0
-                    self.last_reasoning_chars = 0
+                    meta = self._tl.meta = {"reasoning": 0, "loop_cut": 0}
                     with urllib.request.urlopen(req, timeout=timeout, **kw) as resp:
                         raw_text, usage, finish = self._read(resp, ep, t0)
-                self.last_had_reasoning = "<think>" in raw_text.lower()
+                had_reasoning = "<think>" in raw_text.lower()
                 text = strip_think(raw_text)
                 if not text.strip():
                     raise EmptyReply("empty content (the model may have spent max_tokens on reasoning)")
@@ -482,17 +489,21 @@ class LLM:
                 self.note_outcome(True)
                 if finish != "length":
                     atomic_write(cp, json.dumps({"text": text}, ensure_ascii=True))
-                self.n += 1
+                with self.lock:  # one number per call, taken once: file and log row always agree
+                    self.n += 1
+                    tname = f"{self.n:04d}-{tag or 'call'}.json"
                 try:
-                    (self.tdir / f"{self.n:04d}-{tag or 'call'}.json").write_text(
+                    (self.tdir / tname).write_text(
                         json.dumps({"model": ref, "tag": tag, "messages": messages, "reply": text}, ensure_ascii=True, indent=1))
                 except OSError:
                     pass
                 pt = int(usage.get("prompt_tokens") or 0) or sum(len(m["content"]) for m in messages) // 4
                 ct = int(usage.get("completion_tokens") or 0) or len(text) // 4
                 self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt,
-                          completion_tokens=ct, finish_reason=finish, reasoning_chars=self.last_reasoning_chars, attempt=attempt + 1, estimated_tokens=not usage, transcript=f"{self.n:04d}-{tag or 'call'}.json",
-                          **({"loop_cut_chars": self.last_loop_cut} if self.last_loop_cut else {}))
+                          completion_tokens=ct, finish_reason=finish, reasoning_chars=meta["reasoning"], attempt=attempt + 1, estimated_tokens=not usage, transcript=tname,
+                          **({"loop_cut_chars": meta["loop_cut"]} if meta["loop_cut"] else {}))
+                # the last finished call, for readers such as probe
+                self.last_had_reasoning, self.last_reasoning_chars, self.last_loop_cut = had_reasoning, meta["reasoning"], meta["loop_cut"]
                 return Reply(text, ref, lat, pt, ct, finish_reason=finish)
             except DeadlineHit:
                 raise

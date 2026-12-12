@@ -179,3 +179,48 @@ def test_reasoning_deltas_refresh_the_heartbeat(tmp_path):
              b"data: [DONE]\n"]
     llm._stream(lines, time.time(), [], {}, time.time() - 30, 900, 0, 800)
     assert beats == ["streaming model reply"]
+
+
+def test_concurrent_calls_keep_their_own_transcripts(tmp_path):
+    """The watcher thread (router) and the orchestrator may call the model at once: every call gets its own
+    transcript file, and each llm_calls row points at the transcript of that call."""
+    import sys
+
+    class Echo(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_POST(self):
+            body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+            out = json.dumps({"choices": [{"message": {"content": "re:" + body["messages"][-1]["content"],
+                                                       "reasoning": "x" * len(body["messages"][-1]["content"])},
+                                           "finish_reason": "stop"}], "usage": {"prompt_tokens": 3, "completion_tokens": 1}}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(out)
+    s = ThreadingHTTPServer(("127.0.0.1", 0), Echo)
+    threading.Thread(target=s.serve_forever, daemon=True).start()
+    cfg = cfg_for({"a": s}, {"plan": ["a/m"]})
+    cfg["models"]["max_concurrency"] = 4
+    llm = LLM(cfg, tmp_path)
+    old = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        def work(w):
+            for i in range(25):
+                msg = f"w{w}-{i}" + "y" * (w * 7 + i)
+                llm.chat("plan", [{"role": "user", "content": msg}], tag=f"w{w}-{i}")
+        ths = [threading.Thread(target=work, args=(w,)) for w in range(4)]
+        [t.start() for t in ths]
+        [t.join() for t in ths]
+    finally:
+        sys.setswitchinterval(old)
+        s.shutdown()
+    rows = [json.loads(x) for x in (tmp_path / "llm_calls.jsonl").read_text().splitlines()]
+    assert len(rows) == 100 and len({r["transcript"] for r in rows}) == 100
+    assert len(list((tmp_path / "transcripts").glob("*.json"))) == 100
+    for r in rows:
+        tr = json.loads((tmp_path / "transcripts" / r["transcript"]).read_text())
+        assert tr["tag"] == r["tag"] and tr["reply"] == "re:" + tr["messages"][-1]["content"]
+        assert r["reasoning_chars"] == len(tr["messages"][-1]["content"])  # its own reasoning, not another call's

@@ -85,8 +85,12 @@ class CRWatcher(threading.Thread):
                 cr["route"] = r  # the same dict as in cr_pending
                 self.ctx.save()
             if r.get("kind") == "question":  # changes no state: answered at once, never queued
-                ans = messages.answer_question(self.ctx, cr["text"])
-                messages.record(self.ctx, cr, r, "answered", ans)
+                try:
+                    ans, outcome = messages.answer_question(self.ctx, cr["text"]), "answered"
+                except Exception as e:  # never leave a question stuck in cr_pending or abort the poll
+                    err = f"{type(e).__name__}: {e}"
+                    ans, outcome = messages.couldnt_answer(self.ctx, cr["text"], err), f"could not answer: {err}"[:300]
+                messages.record(self.ctx, cr, r, outcome, ans)
                 self.ctx.save()
                 return
         self.q.put(cr)

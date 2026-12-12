@@ -28,6 +28,25 @@ DONE_STATES = ("passed", "already-satisfied")
 FAILED = ("blocked", "failed", "reverted")
 
 
+def requeue_for_retry(t: dict, human: bool = True, guidance: str | None = None) -> str:
+    """Put a failed task back in the queue with what went wrong last time. A human retry (UI, message) starts the
+    try counter again and is counted apart; an automatic one counts a retry and starts on the next model.
+    Returns the reason given to the model."""
+    why = " | ".join(str(n) for n in (t.get("notes") or [])[-2:])[:900]
+    t.update(status="pending", not_before=0,
+             retry_context=f"This task was tried before and did not pass. What went wrong last time: {why}. "
+                           "Do not repeat that approach; read the current code again, it may have changed.")
+    if human:
+        # attempts=0 is the pipeline worker's per-try counter; the agent path only counts it up and
+        # keys its cache and history on attempt_no, so nothing there relies on the reset
+        t.update(attempts=0, retries=t.get("retries", 0), human_retries=t.get("human_retries", 0) + 1)
+    else:
+        t.update(retries=t.get("retries", 0) + 1, start_after=t.get("last_model"))
+    if guidance:
+        t.setdefault("guidance", []).append(guidance)
+    return why
+
+
 class Ctx:
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -332,13 +351,10 @@ def requeue_blocked(ctx) -> bool:
     again = [t for t in st["tasks"] if t["status"] == "blocked" and t.get("auto_retries", 0) < limit]
     changed = False
     for t in again:
-        why = " | ".join((t.get("notes") or [])[-2:])[:900]
         n = t.get("auto_retries", 0)
         t["auto_retries"] = n + 1
         if n == 0:
-            t.update(status="pending", retries=t.get("retries", 0) + 1, not_before=0, start_after=t.get("last_model"),
-                     retry_context=f"This task was tried before and did not pass. What went wrong last time: {why}. "
-                                   "Do not repeat that approach; read the current code again, it may have changed.")
+            why = requeue_for_retry(t, human=False)
             ctx.ev.emit("task.retry", task=t["id"], retry=t["retries"], why=why[:300])
             changed = True
             continue
@@ -457,11 +473,7 @@ def apply_message(ctx, cr: dict) -> None:
                 replies.append(text)
                 outcomes.append(f"{tid} already passed: {cmd} not applied")
             elif cmd == "retry" and t.get("status") in FAILED:
-                t.setdefault("guidance", []).append(guidance)
-                why = " | ".join(str(n) for n in (t.get("notes") or [])[-2:])[:900]
-                t.update(status="pending", attempts=0, not_before=0, human_retries=t.get("human_retries", 0) + 1,
-                         retry_context=f"This task was tried before and did not pass. What went wrong last time: {why}. "
-                                       "Do not repeat that approach; read the current code again, it may have changed.")
+                why = requeue_for_retry(t, guidance=guidance)
                 ctx.ev.emit("task.retry", task=tid, retry=t.get("retries", 0), why=why[:300], via="message")
                 outcomes.append(f"{tid} queued again with the guidance")
             elif cmd == "split" and t.get("status") in ("pending",) + FAILED:
@@ -709,6 +721,7 @@ def phase_tasks(ctx: Ctx, watcher):
                     apply_cr(ctx, cr)
             except Exception as e:
                 _cr_failed(ctx, cr, e)
+        absorb_late_answer(ctx)  # may apply a message (skip, split, retry): before the next task is chosen
         if time.time() >= ctx.stop_new_at():
             ctx.ev.emit("phase.stop_new_tasks", at=clock())
             break
@@ -732,7 +745,8 @@ def phase_tasks(ctx: Ctx, watcher):
                 continue
             break
         waiting_logged = False
-        absorb_late_answer(ctx)
+        if t.get("status") != "pending":  # a message applied since it was picked (skip, split): choose again
+            continue
         status = run_task(ctx, t)
         if status in DONE_STATES:
             st["passed_since_cp"] = st.get("passed_since_cp", 0) + 1

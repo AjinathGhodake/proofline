@@ -16,6 +16,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
+from .orchestrator import FAILED, requeue_for_retry
 from .util import read_json, redact, write_json
 
 LIVE_STALE_S = 30
@@ -870,8 +871,6 @@ class Control:
     def restart(self, b=None):
         return self.stop(b, then_start=True)
 
-    FAILED = ("blocked", "failed", "reverted")
-
     def reported_done_at(self) -> float | None:
         """When this run told the scoreboard it is done (floor.done in events.jsonl), if the scoreboard is on.
         Reopening such a run sends `working` again, which clears our finish time and rank there."""
@@ -903,11 +902,11 @@ class Control:
             t = next((x for x in st.get("tasks", []) if x.get("id") == one), None)
             if t is None:
                 return 404, {"error": "no such task"}
-            if t.get("status") not in self.FAILED:
+            if t.get("status") not in FAILED:
                 return 409, {"error": f"{one} has not failed (it is {t.get('status')})"}
             ids = [one]
         else:
-            ids = [t.get("id") for t in st.get("tasks", []) if t.get("status") in self.FAILED]
+            ids = [t.get("id") for t in st.get("tasks", []) if t.get("status") in FAILED]
         if not ids:
             return 409, {"error": "no failed tasks to retry"}
         done_at = self.reported_done_at()
@@ -925,15 +924,8 @@ class Control:
             st = read_json(st_path, {}) or {}  # read again: the stopped run saved its last state on the way out
             done = []
             for t in st.get("tasks", []):
-                if t.get("status") in self.FAILED and t.get("id") in ids:
-                    why = " | ".join(str(n) for n in (t.get("notes") or [])[-2:])[:900]
-                    # attempts=0 is the pipeline worker's per-try counter; the agent path only counts it up and
-                    # keys its cache and history on attempt_no, so nothing there relies on the reset
-                    t.update(status="pending", attempts=0, not_before=0, retries=t.get("retries", 0),
-                             human_retries=t.get("human_retries", 0) + 1,
-                             retry_context=f"This task was tried before and did not pass. What went wrong last time: "
-                                           f"{why}. Do not repeat that approach; read the current code again, it may "
-                                           "have changed.")
+                if t.get("status") in FAILED and t.get("id") in ids:
+                    requeue_for_retry(t)
                     done.append(t.get("id"))
             st["hard_stop"] = new_stop
             st["restarts"] = 0

@@ -14,6 +14,7 @@ COMMANDS = ("retry", "split", "skip")
 
 _FALLBACK_READ_AS = "I couldn't work out what you meant, so I took it as a new story."
 _UNSURE_HINT = "I wasn't sure; I treated this as a hint. Re-send it naming the task and what to do."
+_COULDNT = "I couldn't answer right now; the current state is:\n\n"
 _UNSURE_QUESTION = "I wasn't sure; I treated this as a question. Re-send it naming the task and what to do."
 
 
@@ -129,7 +130,7 @@ def answer_question(ctx, text: str) -> str:
         if error or not ans:
             raise LLMError(error or "no answer")
     except LLMError as e:
-        ans = "I couldn't answer right now; the current state is:\n\n" + state
+        ans = _COULDNT + state
         error = error or str(e)[:200]
     path = ctx.run_dir / "REPLIES.md"
     old = path.read_text(encoding="utf-8") if path.exists() else ""
@@ -163,3 +164,17 @@ def record(ctx, cr: dict, r: dict, outcome: str, reply_text: str = "") -> dict:
         ctx.state.setdefault("messages", []).append(m)
         ctx.state["cr_pending"] = [c for c in ctx.state.get("cr_pending", []) if c.get("key") != cr.get("key")]
     return m
+
+
+def couldnt_answer(ctx, text: str, error: str) -> str:
+    """The reply when answering itself broke: the plain run state, so the question is never left hanging."""
+    try:
+        state = run_state(ctx)
+    except Exception:
+        state = "(the run state could not be read)"
+    ans = _COULDNT + state
+    try:
+        reply(ctx, ans, text)
+    except Exception:
+        ctx.ev.emit("human.reply", text=ans[:2000], error=error[:200])
+    return ans

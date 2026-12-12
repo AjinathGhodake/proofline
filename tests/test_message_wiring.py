@@ -454,3 +454,81 @@ def test_real_evidence_takes_events_with_a_kind_field(orch_env):
     rows = [json.loads(x) for x in (orch_env.ctx.run_dir / "events.jsonl").read_text().splitlines()]
     by = {r["kind"]: r["data"] for r in rows}
     assert by["human.message_routed"]["kind"] == "hint" and by["human.message_applied"]["kind"] == "hint"
+
+
+def test_late_skip_aimed_at_the_next_ready_task_is_not_run(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state["tasks"] = [t for t in ctx.state["tasks"] if t["id"] in ("T03", "T04")]
+    ctx.state["asked"] = True
+    ctx.stop_new_at = lambda: time.time() + 3600
+    ran = []
+
+    def run_task(c, t):
+        ran.append(t["id"])
+        t["status"] = "passed"
+        return "passed"
+    monkeypatch.setattr(orchestrator, "run_task", run_task)
+    monkeypatch.setattr(orchestrator, "checkpoint", lambda c, verified=False: True)
+    write_answer(orch_env, "skip T03, we do not need it")
+    orch_env.llm.script([route_json("task_command", "skip", ["T03"], guidance="not needed")])
+    orchestrator.phase_tasks(ctx, _watcher_stub())
+    assert ran == ["T04"] and task(orch_env, "T03")["status"] == "skipped"
+
+
+def test_task_changed_after_it_was_picked_is_not_run(orch_env, monkeypatch):
+    """Belt and braces: if a task stops being pending between the pick and the run, it is not run."""
+    ctx = orch_env.ctx
+    ctx.state["tasks"] = [t for t in ctx.state["tasks"] if t["id"] in ("T03", "T04")]
+    ctx.stop_new_at = lambda: time.time() + 3600
+    ran, calls = [], []
+
+    def absorb(c):  # first call (before the pick) does nothing; the pick then sees T03 ready
+        calls.append(1)
+        return False
+    monkeypatch.setattr(orchestrator, "absorb_late_answer", absorb)
+    real_sorted = sorted
+
+    def picking_sorted(it, *a, **kw):  # T03 is skipped just after it was picked
+        out = real_sorted(it, *a, **kw)
+        if out and out[0]["id"] == "T03" and out[0]["status"] == "pending" and len(calls) == 1:
+            out[0]["status"] = "skipped"
+        return out
+    monkeypatch.setattr(orchestrator, "sorted", picking_sorted, raising=False)
+
+    def run_task(c, t):
+        ran.append(t["id"])
+        t["status"] = "passed"
+        return "passed"
+    monkeypatch.setattr(orchestrator, "run_task", run_task)
+    monkeypatch.setattr(orchestrator, "checkpoint", lambda c, verified=False: True)
+    orchestrator.phase_tasks(ctx, _watcher_stub())
+    assert ran == ["T04"]
+
+
+def test_watcher_question_whose_answer_breaks_is_still_replied_and_recorded(watch_env, monkeypatch):
+    from proofline import messages
+
+    def boom(ctx, text):
+        raise OSError("disk full")
+    monkeypatch.setattr(messages, "answer_question", boom)
+    watch_env.llm.script([route_json("question")])
+    drop_inbox(watch_env, "what is R2 for?")
+    watch_env.watcher.poll_once()
+    st = watch_env.ctx.state
+    assert watch_env.watcher.q.empty() and st["cr_pending"] == []
+    m = st["messages"][-1]
+    assert m["outcome"].startswith("could not answer") and m["reply"].startswith("I couldn't answer right now")
+    assert watch_env.events("human.reply")
+
+
+def test_requeue_for_retry_human_and_automatic():
+    from proofline.orchestrator import requeue_for_retry
+    t = {"id": "T1", "status": "blocked", "notes": ["a", "b", "boom"], "attempts": 3, "retries": 1, "last_model": "x/m"}
+    why = requeue_for_retry(t, guidance="mock the clock")
+    assert why == "b | boom" and "boom" in t["retry_context"]
+    assert (t["status"], t["attempts"], t["retries"], t["human_retries"], t["not_before"]) == ("pending", 0, 1, 1, 0)
+    assert t["guidance"] == ["mock the clock"] and "start_after" not in t
+    a = {"id": "T2", "status": "blocked", "notes": ["boom"], "attempts": 3, "last_model": "x/m"}
+    requeue_for_retry(a, human=False)
+    assert (a["status"], a["attempts"], a["retries"], a["start_after"]) == ("pending", 3, 1, "x/m")
+    assert "human_retries" not in a and "guidance" not in a
