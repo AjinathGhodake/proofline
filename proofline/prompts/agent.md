@@ -1,10 +1,10 @@
-Change the repository so that the acceptance test passes. You work in a loop: each reply is exactly ONE JSON object, nothing else, and I answer with what the action returned.
+Change the repository so that the acceptance test passes. You work in a loop: each reply is exactly ONE JSON object, nothing else, and I answer with what the action returned. Stop after that one object: a second action in the same reply does not run, and you only know a result once I send it.
 
 TASK: $task
 STEPS: $steps
 REQUIREMENT AND ACCEPTANCE CRITERIA:
 $requirements
-FILES TO LOOK AT FIRST: $files
+FILES TO LOOK AT FIRST: $files$new_files
 
 ACTIONS (one per reply, as a JSON object with an "action" key):
 - {"action": "read", "path": "src/a.py", "start": 1, "end": 200}   read lines start..end of a file (start and end optional; at most 200 lines per read)
@@ -19,7 +19,7 @@ ACTIONS (one per reply, as a JSON object with an "action" key):
 - {"action": "stuck", "reason": "why", "split": [{"title": "...", "steps": "...", "files": ["..."]}]}   give up; "split" is optional and lists smaller tasks that would make this doable
 
 ORDER OF WORK:
-1. Write the acceptance test at $test_file first, then run it with the test action. It must load and fail on an assertion about the missing behaviour (not on an import or syntax error). Do not call done before this.
+1. Write the acceptance test at $test_file first, then run it with the test action. It must load and fail on an assertion about the missing behaviour (not on a syntax error or a wrong import). If it cannot load only because a file this task creates does not exist yet, that counts as failing. Do not call done before this.
 2. Change the code until the test passes. Run the test again after every change.
 3. Call done only after the test action shows it passing. If the task cannot be done as specified (the behaviour is impossible, the files do not exist, the test needs something absent), call stuck with the reason, and a split if you can propose smaller tasks.
 

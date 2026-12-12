@@ -133,3 +133,12 @@ def test_nearest_test_root_layout_sees_top_level_tests(tmp_path):
 def test_opening_message_shows_retry_context(ctx_stub):
     t = task(retry_context="This task was tried before and did not pass. What went wrong last time: zebra broke.")
     assert "zebra broke" in opening_message(ctx_stub, t, "tests/test_sub_t01.py")
+
+
+def test_opening_message_separates_files_to_create(ctx_stub):
+    t = task(files=["calc.py"], new_files=["pkg/plan.py"])
+    m = opening_message(ctx_stub, t, "tests/test_sub.py")
+    look = next(ln for ln in m.splitlines() if ln.startswith("FILES TO LOOK AT FIRST"))
+    new = next(ln for ln in m.splitlines() if ln.startswith("FILES THIS TASK CREATES"))
+    assert "calc.py" in look and "pkg/plan.py" not in look
+    assert "pkg/plan.py" in new and "do not exist yet" in new

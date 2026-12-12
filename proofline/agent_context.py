@@ -98,6 +98,8 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
     from .worker import _reqs_for, agent_rules, component_docs
 
     files = list(t.get("files") or []) + list(t.get("new_files") or [])
+    new = [f for f in t.get("new_files") or [] if not (Path(ctx.root) / f).exists()]
+    look = [f for f in files if f not in new]
     task_text = " ".join(str(v) for v in t.values() if isinstance(v, (str, list)))
     near = next((f for f in files if not is_test_path(f)), test_file)
     ex_path, helpers = nearest_test(ctx, near)
@@ -119,7 +121,9 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
     if t.get("retry_context"):
         history += "\nRETRY: " + t["retry_context"] + "\n"
     return prompt("agent", task=t.get("title", ""), steps=t.get("steps", ""), requirements=reqs,
-                  files=", ".join(files) or "(none named; use grep and ls)", test_file=test_file,
+                  files=", ".join(look) or "(none named; use grep and ls)",
+                  new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
+                             if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
                   helpers=help_txt, repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
                   guidance=guidance, history=history)

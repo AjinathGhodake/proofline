@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import difflib
 import fnmatch
+import json
 import os
 import shlex
 import re
@@ -54,8 +55,53 @@ def parse_action(text: str) -> Action:
     if name not in ACTIONS:
         raise ParseError(f"unknown action {name!r}; the action must be one of: {', '.join(ACTIONS)}")
     args = {k: v for k, v in obj.items() if k != "action"}
-    note = "only the first action was run; send one action per reply" if len(re.findall(r'"action"\s*:', text)) > 1 else ""
+    extra = _count_actions(text) - 1
+    note = (f"your reply held {extra} more action(s) after this one; they did not run. Only this result is real: "
+            "send the next action now, one per reply") if extra > 0 else ""
     return Action(name, args, note)
+
+
+def _count_actions(text: str) -> int:
+    """Top-level JSON objects with an "action" key (text inside a string value does not count)."""
+    dec, n, i = json.JSONDecoder(strict=False), 0, text.find("{")
+    while i >= 0:
+        try:
+            obj, end = dec.raw_decode(text, i)
+            n += isinstance(obj, dict) and "action" in obj
+        except ValueError:
+            end = i + 1
+        i = text.find("{", end)
+    return n
+
+
+_MISSING_MODULE = re.compile(r"(?:Cannot find module|Cannot find package|Failed to resolve import|Failed to load url) "
+                             r"['\"]?([^'\"\s)]+)|No module named ['\"]([\w.]+)")
+_MISSING_NAME = re.compile(r"cannot import name ['\"](\w+)['\"] from ['\"]([\w.]+)['\"]")
+_CODE_EXT = re.compile(r"\.(?:d\.ts|[cm]?[jt]sx?|py|vue|svelte)$")
+
+
+def missing_behaviour(root, out: str, test_file: str, planned: list[str]) -> list[str]:
+    """What a test that did not load is waiting for, when that is only what this task has to write: files it creates,
+    or a name missing from an existing Python module. [] when anything else is missing too."""
+    root, found = Path(root), []
+    stems = {re.sub(r"/(?:index|__init__)$", "", _CODE_EXT.sub("", p)): p for p in planned if not (root / p).exists()}
+    for js, py in _MISSING_MODULE.findall(out or ""):
+        spec = py.replace(".", "/") if py else _CODE_EXT.sub("", js)
+        if js.startswith("."):
+            spec = os.path.normpath(os.path.join(os.path.dirname(test_file), spec))
+            hit = stems.get(spec)
+        else:
+            tail = spec.split("/", 1)[1] if spec.startswith(("@/", "~/")) else spec
+            hit = next((p for s, p in stems.items() if s == tail or s.endswith("/" + tail)), None)
+        if hit is None:
+            return []
+        found.append(hit)
+    for name, mod in _MISSING_NAME.findall(out or ""):
+        rel = mod.replace(".", "/")
+        if not ((root / f"{rel}.py").exists() or (root / rel / "__init__.py").exists()):
+            return []
+        found.append(f"{name} in {rel}.py")
+    return list(dict.fromkeys(found))
 
 
 def _dotgit_name(part: str) -> bool:
@@ -179,6 +225,8 @@ class Toolbox:
             return self._bad(f"{p}: {why}")
         f = Path(self.ctx.root) / p
         if not f.is_file():
+            if p in (self.t.get("new_files") or []):
+                return self._bad(f"{p} does not exist yet: this task creates it (after the acceptance test has run red)")
             return self._bad(f"{p} does not exist (use ls or grep to find the right path)")
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
         start = max(1, int(args.get("start") or 1))
@@ -319,19 +367,32 @@ class Toolbox:
         loaded = int(r.get("passed") or 0) + int(r.get("failed") or 0) > 0 and not bad and not r.get("timed_out")
         header = f"[test {p}: {gates.summarize(r)}]"
         body = _capped(re.sub(r"\x1b\[[0-9;]*m", "", out))
+        waiting = [] if loaded or r.get("timed_out") or p != self.test_file else missing_behaviour(
+            self.ctx.root, out, p, self.t.get("new_files") or [])
+        if waiting:  # the code this task adds is what is missing: that is a red test, not a broken one
+            if not self.red_seen:
+                self._mark_red()
+            return Observation(f"{header}\nThe test fails because this does not exist yet: {', '.join(waiting)}. That counts "
+                               f"as the failing test. Create it now, then run the test again.\n{body}", header=header)
         if not loaded:
+            planned = [f for f in self.t.get("new_files") or [] if not (Path(self.ctx.root) / f).exists()]
             why = (f"it imports {', '.join(bad)}, which exists nowhere and is not a file this task creates; import the real modules"
                    if bad else "the run timed out" if r.get("timed_out") else
                    "no test ran: fix the syntax/import/setup so it loads, copying the style of an existing test")
+            if planned:
+                why += f" (the files this task creates: {', '.join(planned)})"
             return Observation(f"{header}\nThe test file did not load: {why}\n{body}{env_hint(out)}", ok=False, header=header)
         if p == self.test_file and not (self.red_seen or self.already_green):
             if green:
                 self.already_green = not [c for c in self.changed if not is_test_path(c) and c != self.test_file]
             else:
-                self.red_seen = True
-                self.red_snapshot = {self.test_file: (Path(self.ctx.root) / self.test_file).read_text(
-                    encoding="utf-8", errors="replace")}
+                self._mark_red()
         return Observation(f"{header}\n{body}{env_hint(out) if not green else ''}", header=header)
+
+    def _mark_red(self):
+        self.red_seen = True
+        self.red_snapshot = {self.test_file: (Path(self.ctx.root) / self.test_file).read_text(
+            encoding="utf-8", errors="replace")}
 
     def _allowed_commands(self) -> list[list[str]]:
         cfg, tc = self.ctx.cfg, self.ctx.tc

@@ -216,6 +216,8 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                 obs = Observation(text, ok=False, header=header)
             else:
                 invalid = 0
+                # only what ran stays in the conversation: extra actions and made-up results would be believed later
+                messages[-1]["content"] = json.dumps({"action": a.name, **a.args}, ensure_ascii=False)
                 action, args = a.name, json.dumps(a.args, ensure_ascii=False)[:200]
                 if a.name == "stuck":
                     reason = str(a.args.get("reason") or "no reason given").strip()[:300]

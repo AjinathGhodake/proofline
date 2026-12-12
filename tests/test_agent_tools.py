@@ -77,7 +77,7 @@ def test_default_agent_commands():
 
 def test_parse_action_takes_first_object():
     a = parse_action('Sure.\n{"action":"read","path":"a.py"}\n{"action":"ls","dir":"."}')
-    assert a.name == "read" and a.args["path"] == "a.py" and "only the first" in a.note
+    assert a.name == "read" and a.args["path"] == "a.py" and "did not run" in a.note
 
 
 def test_parse_action_rejects_unknown():
@@ -321,3 +321,53 @@ def test_write_os_errors_become_observations(tb_red, path):
     (Path(tb_red.ctx.root) / "pkg").mkdir()
     o = tb_red.run(Action("write", {"path": path, "content": "x = 1\n"}))
     assert not o.ok and "Error" in o.text, o.text
+
+
+MISSING = [("../src/plan.js", ["src/plan.ts"], "Error: Cannot find module '../src/plan.js' imported from /x/tests/t.test.ts"),
+           ("@/components/Plan", ["apps/web/src/components/Plan.tsx"], 'Error: Failed to resolve import "@/components/Plan" from "src/a.test.tsx"'),
+           ("plan", ["pkg/plan.py"], "ModuleNotFoundError: No module named 'pkg.plan'")]
+
+
+@pytest.mark.parametrize("_spec,planned,out", MISSING)
+def test_test_failing_only_on_a_file_this_task_creates_is_red(tb, monkeypatch, _spec, planned, out):
+    """The task creates the module, so its absence is the missing behaviour: refusing it as red deadlocks the task
+    (no code edit before a red test, no loadable test before the code)."""
+    from proofline import agent_tools
+    tb.t["new_files"] = planned
+    tb.run(Action("write", {"path": tb.test_file, "content": SUB_TEST}))
+    monkeypatch.setattr(agent_tools.gates, "run_tests", lambda c, f=None: {"passed": 0, "failed": 0, "errors": 1, "code": 1, "output": out})
+    o = tb.run(Action("test", {}))
+    assert tb.red_seen and tb.red_snapshot[tb.test_file] == SUB_TEST
+    assert planned[0] in o.text and "Create it now" in o.text
+    assert tb.run(Action("write", {"path": planned[0], "content": "x = 1\n"})).ok
+
+
+def test_missing_module_the_task_does_not_create_is_still_not_red(tb, monkeypatch):
+    from proofline import agent_tools
+    tb.t["new_files"] = ["src/plan.ts"]
+    tb.run(Action("write", {"path": tb.test_file, "content": SUB_TEST}))
+    for out in (MISSING[1][2], "Error: Cannot find module '../src/other.js'",
+                MISSING[0][2] + "\nError: Cannot find package 'left-pad' imported from x"):
+        monkeypatch.setattr(agent_tools.gates, "run_tests", lambda c, f=None, o=out: {"passed": 0, "failed": 0, "errors": 1, "code": 1, "output": o})
+        o = tb.run(Action("test", {}))
+        assert not tb.red_seen and "did not load" in o.text, out
+    assert "src/plan.ts" in o.text  # says what the task does create
+
+
+def test_name_missing_from_an_existing_python_module_is_red(tb):
+    tb.run(Action("write", {"path": tb.test_file, "content": "from calc import subtract\n\n\ndef test_s():\n    assert subtract(3, 1) == 2\n"}))
+    o = tb.run(Action("test", {}))
+    assert tb.red_seen and "subtract" in o.text
+
+
+def test_reading_a_file_this_task_creates_says_so(tb):
+    tb.t["new_files"] = ["pkg/plan.py"]
+    o = tb.run(Action("read", {"path": "pkg/plan.py"}))
+    assert not o.ok and "this task creates it" in o.text
+
+
+def test_extra_action_note_counts_actions_not_text():
+    a = parse_action('{"action":"write","path":"a.ts","content":"dispatch({\\"action\\": \\"x\\"}) {\\"action\\": 1}"}')
+    assert a.note == ""
+    a = parse_action('{"action":"ls","dir":"a"}ok{"action":"ls","dir":"b"}{"action":"done"}')
+    assert a.name == "ls" and "2 more" in a.note and "did not run" in a.note

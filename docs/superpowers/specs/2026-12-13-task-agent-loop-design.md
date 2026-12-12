@@ -286,6 +286,7 @@ per model in the `edit` chain, and reports which models follow the protocol. Mod
 - Automatic retry escalation: next model, then split, then stop.
 - Default step budget 30 per task.
 - The acceptance test path is assigned by code; a test that doesn't load isn't "red".
+  Exception (first real run): when all it is missing is a file this task creates, that counts as red.
 - New `attempt_no` counter for cache keys; `tasks.retry_blocked` default 2; human Retry doesn't count toward
   escalation.
 - `LLM.chat` gains `start_after` and reports the answering model; model switches respect breakers.

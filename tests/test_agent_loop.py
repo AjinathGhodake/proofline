@@ -399,3 +399,14 @@ def test_stopping_the_run_does_not_end_the_attempt(loop_env, exc):
     with pytest.raises(type(exc)):
         run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
     assert loop_env.t["start_after"] == "a/m" and not loop_env.t.get("history")
+
+
+def test_history_keeps_only_the_action_that_ran(loop_env):
+    """A reply with several actions and made-up results must not stay in the conversation: the model then believes
+    the later actions ran."""
+    first = write_test_action(SUB_TEST)
+    loop_env.script([first + run_test() + "The test now passes." + done()] + happy()[1:])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    said = [m["content"] for m in loop_env.transcript()["messages"] if m["role"] == "assistant"]
+    assert json.loads(said[0]) == json.loads(first)
+    assert "2 more" in loop_env.observations()[0]
