@@ -393,3 +393,15 @@ def test_blocked_tasks_get_one_retry_when_time_is_left():
     st["tasks"][0]["retries"] = 0
     left["s"] = 120  # too little time left before stop-new-tasks
     assert requeue_blocked(ctx) is False
+
+
+def test_phantom_imports(tmp_path):
+    from proofline.worker import phantom_imports
+    (tmp_path / "backend" / "controllers").mkdir(parents=True)
+    (tmp_path / "backend" / "index.js").write_text("")
+    (tmp_path / "backend" / "controllers" / "articles.js").write_text("")
+    tf = ["backend/controllers/articles.test.js"]
+    out = "Error: Cannot find module '../app'\nError: Cannot find module './articles'\nError: Cannot find module '../index'"
+    assert phantom_imports(tmp_path, out, tf, []) == ["../app"]
+    assert phantom_imports(tmp_path, "Cannot find module '../app'", tf, ["backend/app.js"]) == []  # planned
+    assert phantom_imports(tmp_path, "Cannot find module 'supertest'", tf, []) == []  # a package, not a local file
