@@ -115,6 +115,11 @@ def adopt_config_freeze(ctx) -> bool:
     except Exception:  # the configured time has passed too: keep what the run had
         return False
     if abs(new - float(st.get("hard_stop") or 0)) < 30:
+        m = effective_margins(ctx.cfg, (new - st["started_at"]) / 60)
+        if m != st.get("margins"):  # same freeze, new end-of-run margins in the config: use them
+            st["margins"] = m
+            ctx.ev.emit("run.margins_updated", margins_min=m)
+            return True
         return False
     old = st.get("hard_stop")
     st["hard_stop"] = new
