@@ -186,9 +186,9 @@ Rules for the report:
 | LoopTroop 0.6.5 | **Drop** | Human gates, a long interview step, one ticket at a time, and no documented CR entry point. |
 | Gemini Flash and OpenRouter keys | **Drop from the run path** | Not the organizers' shared open models, so a rules risk. Use only as tonight's stand-in model. |
 | Mac Qwen3 8B via reverse tunnel | **Drop** | Unshared model via a side channel, and slow. |
-| Anvil | **Tonight only** | Tailscale fails on office Wi-Fi. It holds Latitude/Coditas credentials, so it is an awkward answer to "where did this run?". Not in the run path. |
+| Anvil | **Tonight only** | Tailscale fails on office Wi-Fi. It holds work credentials, so it is an awkward answer to "where did this run?". Not in the run path. |
 | Tailnet door proxy, auto sign-in, SSH fallback | **Drop** | Irrelevant to a hands-off run. |
-| Public repo `coditas-competition` | **Don't build there** | Work in a fresh repo. The run uses a fork. |
+| The organisers' public competition repo | **Don't build there** | Work in a fresh repo. The run uses a fork. |
 | Mac Docker default context is `anvil` | **Change** | Set `export DOCKER_CONTEXT=desktop-linux` in `run.sh`. `doctor` must fail loudly if it's wrong. Otherwise toolchain containers run on an unreachable machine. |
 
 **Where it runs:** the Mac in your hands, on venue Wi-Fi, in Docker Desktop. Quit the personal account's heavy apps (Chrome, Teams, Docker) first, because two-account memory pressure caused the earlier typing lag. Don't run local Ollama during the real run.
@@ -258,7 +258,7 @@ Tonight, also do these that aren't coding:
 | 10 | Mac sleeps, battery or disk pressure | M | H | `caffeinate -dimsu` in `run.sh`, power plugged in, quit personal-account apps, at least 30 GB free. |
 | 11 | Code written tonight has an untested bug | H | H | One full dry run tonight, a second on a different stack tomorrow, freeze at 2:00 PM, `v0-tonight` tag to revert to. |
 | 12 | Strict reading of "hands-off" (a supervisor restart counts) | M | H | Restarts automatic and logged as "supervisor". No keyboard or trackpad on the factory window after launch. Confirm the definition at kickoff. |
-| 13 | Rules violation (client data, non-shared model) | L | H | Allowlist, no client code anywhere, no Latitude/Coditas credentials or `GH_TOKEN` in the run shell. A violation is disqualification, not a lower rank. |
+| 13 | Rules violation (client data, non-shared model) | L | H | Allowlist, no client code anywhere, no work credentials or `GH_TOKEN` in the run shell. A violation is disqualification, not a lower rank. |
 | 14 | Push to the fork fails | M | H | Test the push tonight. Push at every green tag. Fallback: a patch or tarball. |
 | 15 | Judges can't reproduce the run | M | H | `verify.sh` is offline, quick and LLM-free. A 3-command README quickstart. |
 | 16 | Over-engineering and no sleep | H | H | Hard stop at 1:00 AM and the cut order. A finished 60% factory beats a crashed ambitious one. |
