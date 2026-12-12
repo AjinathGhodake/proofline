@@ -157,7 +157,7 @@ def cmd_doctor(a):
 PROBE_EDIT_SRC = "def greet(name):\n    return 'Hello ' + name\n\n\ndef add(a, b):\n    return a - b\n"
 
 
-def _probe_agent_loop(llm, tmp) -> bool:
+def _probe_agent_loop(llm) -> bool:
     """Two turns of the action protocol: a valid read of calc.py, then (given the file) one exact edit that applies."""
     from .agent_tools import apply_edit_text, parse_action
     from .protocol import ParseError
@@ -216,7 +216,7 @@ def cmd_probe(a):
                 txt = (tmp / "calc.py").read_text()
                 row[mode] = bool(applied) and "a + b" in txt and "Hello" in txt
             try:
-                row["agent_loop"] = _probe_agent_loop(llm, tmp)
+                row["agent_loop"] = _probe_agent_loop(llm)
             except LLMError as e:
                 row["agent_loop"], row["agent_loop_error"] = False, str(e)[:200]
         except LLMError as e:

@@ -535,3 +535,12 @@ def test_probe_reports_action_protocol(tmp_path, capsys):
     assert "not for the agent loop: bad/m, flaky/m, wrong/m" in out
     for s in (good, bad, flaky, wrong):
         s.shutdown()
+
+
+def test_probe_agent_loop_needs_only_the_llm():
+    from types import SimpleNamespace
+    from proofline.cli import _probe_agent_loop
+    replies = [json.dumps({"action": "read", "path": "calc.py"}),
+               json.dumps({"action": "edit", "path": "calc.py", "old": "return a - b", "new": "return a + b"})]
+    llm = SimpleNamespace(chat=lambda role, msgs, max_tokens=None: SimpleNamespace(text=replies.pop(0)))
+    assert _probe_agent_loop(llm) is True
