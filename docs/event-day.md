@@ -40,3 +40,19 @@
 | 2:55 | `factory.yaml`: swap the model in one line; guardrails. |
 | 3:35 | Gaps, then "give us a client repo and a week". |
 
+
+## Model chain (set 2026-12-12, 12:40 PM)
+
+`factory.yaml`: `event/qwen3-coder-next` (organizers, key in `~/.proofline-event-token`, 0600) first, then
+`local/mlx-community/Qwen3-Coder-30B-A3B-Instruct-3bit` on the Mac as backup.
+
+Measured: event probe 2.0 s, JSON + both edit formats OK, no thinking; an edit-sized call (6k in, 1.2k out) took
+109 s (~11 tok/s end to end) at 12:37 PM. Local probe 6.7 s, JSON + both edit formats OK.
+
+**Local backup server** (loopback only, ~13 GB of memory, so quit other apps first):
+
+```sh
+cd ~/.proofline && nohup mlx_lm.server --model mlx-community/Qwen3-Coder-30B-A3B-Instruct-3bit \
+  --host 127.0.0.1 --port 8091 --log-level WARNING > mlx-server.log 2>&1 &
+# stop it: pkill -f "mlx_lm.server.*8091"
+```
