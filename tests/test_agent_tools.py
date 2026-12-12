@@ -175,6 +175,72 @@ def test_plan_is_stored(tb):
 
 
 def test_run_output_is_trimmed(tb):
-    tb.ctx.cfg["tasks"]["agent_commands"] = ["python3 -c"]
-    o = tb.run(Action("run", {"cmd": "python3 -c \"print('x'*9000)\""}))
+    tb.ctx.cfg["tasks"]["agent_commands"] = ["python3 spam.py"]
+    (Path(tb.ctx.root) / "spam.py").write_text("print('x' * 9000)\n")
+    o = tb.run(Action("run", {"cmd": "python3 spam.py"}))
     assert "[trimmed]" in o.text
+
+
+@pytest.mark.parametrize("c", [
+    "git status & touch pwned", "git status &", "git status (id)", "git status {a,b}", "git status *",
+    "git status\ntouch pwned", "git status ?", "git status 'a;b'",
+])
+def test_run_refuses_more_shell_syntax(tb_red, c):
+    assert not tb_red.run(Action("run", {"cmd": c})).ok
+    assert not (Path(tb_red.ctx.root) / "pwned").exists()
+
+
+@pytest.mark.parametrize("c", [
+    "git diff --output=out.txt", "git log --output out.txt", "git diff --no-index /etc/passwd calc.py",
+    "tsc --noEmit --outFile x.js", "tsc --noEmit --outDir=../x", "git diff /etc/passwd", "git log ../x",
+    "git diff --stat=/tmp/x",
+])
+def test_run_refuses_path_escaping_flags(tb_red, c):
+    o = tb_red.run(Action("run", {"cmd": c}))
+    assert not o.ok and ("not allowed" in o.text or "inside the repo" in o.text)
+    assert not (Path(tb_red.ctx.root) / "out.txt").exists()
+
+
+def test_git_folder_is_off_limits(tb_red):
+    for act in (Action("write", {"path": ".git/hooks/pre-commit", "content": "x"}),
+                Action("write", {"path": ".git/config", "content": "x"}),
+                Action("read", {"path": ".git/config"}),
+                Action("edit", {"path": ".git/config", "old": "a", "new": "b"})):
+        assert not tb_red.run(act).ok
+
+
+def test_test_action_path_is_fenced(tb_red):
+    for p in ("calc.py", "tests/test_x.py; rm -rf .", "tests/$(id)_test.py", "../tests/test_x.py", "tests/te st.py"):
+        o = tb_red.run(Action("test", {"path": p}))
+        assert not o.ok and "test file path" in o.text or "inside the repo" in o.text
+    assert tb_red.run(Action("test", {"path": "tests/test_calc.py"})).ok
+
+
+def test_read_refuses_env_files(tb):
+    (Path(tb.ctx.root) / ".env").write_text("SECRET=1\n")
+    o = tb.run(Action("read", {"path": ".env"}))
+    assert not o.ok and "SECRET" not in o.text
+
+
+def test_symlink_escape_is_refused(tb, tmp_path):
+    (tmp_path / "outside.txt").write_text("TOPSECRET\n")
+    (tmp_path / "outdir").mkdir()
+    (tmp_path / "outdir" / "f.txt").write_text("TOPSECRET\n")
+    root = Path(tb.ctx.root)
+    (root / "link.txt").symlink_to(tmp_path / "outside.txt")
+    (root / "linkdir").symlink_to(tmp_path / "outdir")
+    subprocess.run(["git", "add", "-A"], cwd=root, check=True)
+    assert not tb.run(Action("read", {"path": "link.txt"})).ok
+    assert not tb.run(Action("ls", {"dir": "linkdir"})).ok
+    assert not tb.run(Action("grep", {"pattern": "TOPSECRET", "path": "linkdir"})).ok
+    assert "0 matches" in tb.run(Action("grep", {"pattern": "TOPSECRET"})).text
+    tb.red_seen = True
+    assert not tb.run(Action("write", {"path": "linkdir/new.py", "content": "x"})).ok
+    assert not (tmp_path / "outdir" / "new.py").exists()
+
+
+def test_grep_and_ls_refuse_unsafe_paths(tb):
+    for a in (Action("grep", {"pattern": "def", "path": "../x"}), Action("grep", {"pattern": "def", "dir": "/etc"}),
+              Action("ls", {"dir": "../x"}), Action("ls", {"dir": "/etc"})):
+        o = tb.run(a)
+        assert not o.ok and "relative path" in o.text

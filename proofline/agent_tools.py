@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import difflib
+import shlex
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,7 +19,9 @@ GREP_MAX = 50
 LS_MAX = 200
 OUT_CHARS = 3000
 RUN_TIMEOUT_S = 120
-_SHELL_META = (";", "&&", "||", "|", ">", "<", "`", "$(")
+_SHELL_META = set(";&|<>`$(){}*?!\n\r")
+_BAD_FLAGS = ("--output", "--outfile", "--outdir", "--no-index")
+_SAFE_TEST_PATH = re.compile(r"^[A-Za-z0-9._/@-]+$")
 _DEFAULT_COMMANDS = ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
                      "python -m py_compile"]
 
@@ -88,18 +91,30 @@ class Toolbox:
     def _bad(msg: str) -> Observation:
         return Observation(msg, ok=False)
 
-    def _path(self, args: dict, key: str = "path"):
-        raw = args.get(key)
+    def _rel(self, raw, key: str = "path"):
         p = safe_rel(str(raw)) if raw else None
         if not p:
             return None, self._bad(f"'{key}' must be a relative path inside the repo (no '..', not absolute)")
+        if p == ".git" or ".git" in Path(p).parts:
+            return None, self._bad(f"{p}: the .git folder is off limits")
+        root = Path(self.ctx.root).resolve()
+        try:
+            (root / p).resolve().relative_to(root)
+        except (ValueError, OSError):
+            return None, self._bad(f"{p} resolves outside the repo")
         return p, None
+
+    def _path(self, args: dict, key: str = "path"):
+        return self._rel(args.get(key), key)
 
     # -- read-only tools
     def _read(self, args: dict) -> Observation:
         p, err = self._path(args)
         if err:
             return err
+        why = gates.forbidden_reason(p)
+        if why and ".env" in why:
+            return self._bad(f"{p}: {why}")
         f = Path(self.ctx.root) / p
         if not f.is_file():
             return self._bad(f"{p} does not exist (use ls or grep to find the right path)")
@@ -121,9 +136,17 @@ class Toolbox:
             rx = re.compile(pat)
         except re.error:
             rx = re.compile(re.escape(pat))
-        scope = safe_rel(str(args.get("path") or args.get("dir") or "")) or ""
+        scope, root = "", Path(self.ctx.root).resolve()
+        if args.get("path") or args.get("dir"):
+            scope, err = self._rel(args.get("path") or args.get("dir"))
+            if err:
+                return err
         hits, total = [], 0
         for rel in self.ctx.files():
+            try:
+                (root / rel).resolve().relative_to(root)
+            except (ValueError, OSError):
+                continue
             if scope not in ("", ".") and rel != scope and not rel.startswith(scope.rstrip("/") + "/"):
                 continue
             try:
@@ -140,7 +163,9 @@ class Toolbox:
         return Observation(header + "\n" + "\n".join(hits) + tail, header=header)
 
     def _ls(self, args: dict) -> Observation:
-        d = safe_rel(str(args.get("dir") or args.get("path") or ".")) or ""
+        d, err = self._rel(args.get("dir") or args.get("path") or ".", "dir")
+        if err:
+            return err
         d = "" if d == "." else d.rstrip("/")
         names = set()
         for rel in self.ctx.files():
@@ -225,9 +250,13 @@ class Toolbox:
 
     # -- running things
     def _test(self, args: dict) -> Observation:
-        p = safe_rel(str(args["path"])) if args.get("path") else self.test_file
-        if not p:
-            return self._bad("'path' must be a relative path inside the repo")
+        p = self.test_file
+        if args.get("path"):
+            p, err = self._path(args)
+            if err:
+                return err
+            if not (is_test_path(p) and _SAFE_TEST_PATH.match(p) and not p.startswith("-")):
+                return self._bad("'path' must be a test file path made of letters, digits and . _ / @ - only")
         r = gates.run_tests(self.ctx, [p])
         out = r.get("output", "")
         green = _green(r, self.ctx.state.get("baseline", {}).get("failing", []))
@@ -249,7 +278,7 @@ class Toolbox:
                     encoding="utf-8", errors="replace")}
         return Observation(f"{header}\n{body}{env_hint(out) if not green else ''}", header=header)
 
-    def _allowed_commands(self) -> list[str]:
+    def _allowed_commands(self) -> list[list[str]]:
         cfg, tc = self.ctx.cfg, self.ctx.tc
         cmds = []
         for src in (tc, cfg.get("exec") or {}):
@@ -258,18 +287,38 @@ class Toolbox:
                 if v and v != "auto":
                     cmds.append(v.split("{")[0].strip())
         cmds += list((cfg.get("tasks") or {}).get("agent_commands") or _DEFAULT_COMMANDS)
-        return [c for c in cmds if c]
+        out = []
+        for c in cmds:
+            try:
+                toks = shlex.split(c)
+            except ValueError:
+                continue
+            if toks:
+                out.append(toks)
+        return out
 
     def _run(self, args: dict) -> Observation:
-        cmd = " ".join(str(args.get("cmd") or "").split())
-        if not cmd:
+        raw = str(args.get("cmd") or "").strip()
+        if not raw:
             return self._bad("'cmd' is required")
-        if any(m in cmd for m in _SHELL_META):
-            return self._bad("no shell operators (; && || | > < ` $() ): run one plain command")
-        if not any(cmd == c or cmd.startswith(c + " ") for c in self._allowed_commands()):
-            return self._bad("command not allowed; allowed prefixes: " + ", ".join(self._allowed_commands()))
-        res = self.ctx.sh(cmd, timeout=RUN_TIMEOUT_S)
-        header = f"[run {cmd[:80]} exit {res.code}]"
+        try:
+            argv = shlex.split(raw)
+        except ValueError as e:
+            return self._bad(f"cannot parse the command: {e}")
+        if set(raw) & {"\n", "\r"} or any(set(tok) & _SHELL_META for tok in argv):
+            return self._bad("no shell operators or wildcards (; & && || | > < ` $ ( ) { } * ? !): run one plain command")
+        allowed = self._allowed_commands()
+        pre = next((c for c in allowed if argv[:len(c)] == c), None)
+        if pre is None:
+            return self._bad("command not allowed; allowed prefixes: " + ", ".join(" ".join(c) for c in allowed))
+        for tok in argv[len(pre):]:
+            val = tok.split("=", 1)[1] if tok.startswith("-") and "=" in tok else tok
+            if tok.lower().startswith(_BAD_FLAGS):
+                return self._bad(f"{tok.split('=')[0]} is not allowed (it writes outside the fence or reads outside the repo)")
+            if val.startswith(("/", "~")) or ".." in Path(val).parts:
+                return self._bad(f"argument {tok!r} must stay inside the repo (no absolute paths, no '..')")
+        res = self.ctx.sh(shlex.join(argv), timeout=RUN_TIMEOUT_S)
+        header = f"[run {shlex.join(argv)[:80]} exit {res.code}]"
         return Observation(header + "\n" + _capped(res.out), ok=res.code == 0 and not res.timed_out, header=header)
 
     def _plan(self, args: dict) -> Observation:
