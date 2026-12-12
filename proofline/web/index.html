@@ -72,6 +72,7 @@ input:focus,textarea:focus,button:focus-visible{outline:2px solid var(--yellow);
 .row>div{flex:1 1 160px}
 button{min-height:44px;padding:0 16px;border-radius:8px;border:0;font-family:inherit;font-weight:600;font-size:15px;background:var(--steel2);color:var(--ink);cursor:pointer}
 button.go{background:var(--yellow);color:#111;font-size:17px;padding:0 22px}
+button.danger{background:#8a1f1f;color:#fff}
 button:disabled{opacity:.45;cursor:not-allowed}
 .msg{font-size:14px;min-height:1.3em}.msg.err{color:#ff9a9a}.msg.ok{color:#9ff0c0}
 .ask{background:#3a2a08;border:2px solid var(--amber);border-radius:10px;padding:10px 12px;margin-bottom:12px}
@@ -144,6 +145,7 @@ button:disabled{opacity:.45;cursor:not-allowed}
     <div>
       <div class="row" style="margin-top:0"><button id="b-start" class="go">▶ Start factory</button>
         <label class="chk" for="f-fresh"><input id="f-fresh" type="checkbox"> start fresh (move an old run aside)</label></div>
+      <div class="row"><button id="b-stop" type="button">■ Stop factory</button><button id="b-restart" type="button">↻ Restart fresh</button></div>
       <div id="m-start" class="msg"></div>
       <div id="c-checks" class="foot"></div>
       <pre id="runlog">no run started from here yet</pre>
@@ -529,6 +531,17 @@ async function act(path, body, msgId, btn) {
 $('b-save').onclick = () => act('/api/setup', {brief: $('f-brief').value, gh_repo: $('f-repo').value.trim(), hard_stop: $('f-stop').value, floor_url: $('f-floor').value.trim(), floor_token: $('f-token').value}, 'm-setup', $('b-save')).then(ok => { if (ok) { $('f-token').value = ''; clearDrafts(SETUP_FIELDS); } });
 $('b-clone').onclick = async () => { if (await act('/api/setup', {gh_repo: $('f-repo').value.trim()}, 'm-setup')) act('/api/clone', {}, 'm-setup', $('b-clone')); };
 $('b-start').onclick = () => act('/api/start', {fresh: $('f-fresh').checked}, 'm-start', $('b-start'));
+// stop and restart ask twice: the first click arms the button for 5 s, the second one acts
+function twoStep(btn, label, armed, path) {
+  let timer = null;
+  btn.onclick = () => {
+    if (!timer) { btn.textContent = armed; btn.classList.add('danger'); timer = setTimeout(() => { timer = null; btn.textContent = label; btn.classList.remove('danger'); }, 5000); return; }
+    clearTimeout(timer); timer = null; btn.textContent = label; btn.classList.remove('danger');
+    act(path, {}, 'm-start', btn);
+  };
+}
+twoStep($('b-stop'), '■ Stop factory', 'Really stop? Click again', '/api/stop');
+twoStep($('b-restart'), '↻ Restart fresh', 'Really restart fresh? Click again', '/api/restart');
 $('b-answer').onclick = async () => { if (await act('/api/answer', {text: $('ask-a').value}, 'm-answer', $('b-answer'))) { $('ask-a').value = ''; clearDrafts(['ask-a']); } };
 $('b-story').onclick = async () => { if (await act('/api/story', {text: $('f-story').value}, 'm-story', $('b-story'))) { $('f-story').value = ''; clearDrafts(['f-story']); } };
 function twelve(hm) {
@@ -545,11 +558,13 @@ function renderControl(c, human) {
     restoreDrafts();
   }
   $('c-lamp').className = 'lamp ' + (c.running ? 'ok' : '');
-  $('c-state').textContent = c.running ? 'factory running since ' + clock(c.since) : 'factory stopped';
-  $('b-start').disabled = c.running;
+  $('c-state').textContent = c.stopping ? 'stopping…' : c.running ? 'factory running' + (c.since ? ' since ' + clock(c.since) : '') : 'factory stopped';
+  $('b-start').disabled = c.running || c.stopping;
+  if (!$('b-stop').classList.contains('danger')) $('b-stop').disabled = !c.running || c.stopping;
+  $('b-restart').disabled = !!c.stopping;
   $('f-stop').disabled = c.running; $('b-story').disabled = !c.running;
   $('b-story').title = c.running ? '' : 'Start the factory first';
-  $('b-start').textContent = c.running ? '● Running' : (lastCtl && lastCtl.since ? '▶ Restart factory' : '▶ Start factory');
+  $('b-start').textContent = c.stopping ? 'stopping…' : c.running ? '● Running' : (lastCtl && lastCtl.since ? '▶ Start again' : '▶ Start factory');
   if (c.running) lastCtl = c;
   $('b-clone').textContent = su.cloned ? 'Cloned ✓' : 'Clone repo';
   $('t-state').textContent = su.floor_token_set ? '(saved ✓)' : '(not saved)';
