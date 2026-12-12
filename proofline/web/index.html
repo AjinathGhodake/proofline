@@ -76,6 +76,15 @@ button:disabled{opacity:.45;cursor:not-allowed}
 .msg{font-size:14px;min-height:1.3em}.msg.err{color:#ff9a9a}.msg.ok{color:#9ff0c0}
 .ask{background:#3a2a08;border:2px solid var(--amber);border-radius:10px;padding:10px 12px;margin-bottom:12px}
 .ask ul{margin:6px 0;padding-left:20px}
+#rivals .cnt{display:flex;gap:10px;flex-wrap:wrap;margin:6px 0 10px}
+#rivals .cnt span{background:var(--steel);border-radius:8px;padding:6px 12px;font-size:14px}
+#rivals .grid{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr);gap:16px}
+@media(max-width:900px){#rivals .grid{grid-template-columns:1fr}}
+#board td{white-space:nowrap;font-size:13px}#board tr.me td{background:#ffd23f26;font-weight:700}
+#board .bar{width:110px;height:8px;background:#0b0c0e;border-radius:4px;overflow:hidden;display:inline-block;vertical-align:middle;margin-right:6px}
+#board .bar i{display:block;height:100%;background:var(--yellow)}
+#bfeed{list-style:none;margin:0;padding:0;max-height:420px;overflow:auto}
+#bfeed li{padding:5px 0;border-bottom:1px solid #ffffff10;font-size:13px}#bfeed b{color:var(--ink)}#bfeed .t{color:var(--dim)}
 #logbox{background:#0b0c0e;border-radius:8px;padding:8px 10px;font:12px/1.45 ui-monospace,Menlo,monospace;color:#b9bec7;height:420px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
 #logs select{font-family:inherit;font-size:15px;min-height:44px;color:var(--ink);background:#0f1114;border:1px solid var(--line);border-radius:8px;padding:0 10px;max-width:100%}
 #runlog{background:#0b0c0e;border-radius:8px;padding:8px 10px;font:12px/1.45 ui-monospace,Menlo,monospace;color:#b9bec7;max-height:160px;overflow:auto;white-space:pre-wrap;margin:8px 0 0}
@@ -166,6 +175,15 @@ button:disabled{opacity:.45;cursor:not-allowed}
     <p class="foot">Live view of the run directory, refreshed every second; the control room above is the only thing that acts. Checkpoint: <span id="green" class="num">none yet</span> · restarts <span id="restarts" class="num">0</span> · heartbeat <span id="hb" class="num">-</span></p>
   </section>
 </main>
+
+<details id="rivals" class="band" open>
+  <summary><h2 style="display:inline">Rivals</h2> <span class="foot" id="r-state">from the public scoreboard, every 15 s</span></summary>
+  <div class="cnt" id="r-counts"></div>
+  <div class="grid">
+    <div class="panel scroll" style="max-height:440px;overflow:auto"><table><thead><tr><th>#</th><th>Team</th><th>Stage</th><th>Progress</th><th>Tests</th><th>Tokens</th><th>Human</th><th>Now</th></tr></thead><tbody id="board"></tbody></table></div>
+    <div class="panel"><ul id="bfeed"></ul></div>
+  </div>
+</details>
 
 <details id="logs" class="band" open>
   <summary><h2 style="display:inline">Logs</h2> <span class="foot">factory, commands, app and database; secrets are masked</span></summary>
@@ -414,6 +432,35 @@ $('tv-close').addEventListener('click', () => { $('tview').hidden = true; selCal
 
 // ---------- control room ----------
 let filled = false, lastCtl = null;
+async function loadBoard() {
+  if (!$('rivals').open || document.hidden) return;
+  try {
+    const r = await fetch('/api/board', {headers: {'X-Proofline': '1'}});
+    const d = await r.json();
+    const c = d.counts || {};
+    $('r-counts').replaceChildren(...[['live', 'live'], ['stalled', 'stalled'], ['done', 'done'], ['waiting_on_human', 'waiting on human'], ['waiting', 'not started']]
+      .map(([k, label]) => el('span', {}, `${c[k] || 0} ${label}`)));
+    const me = (d.teams || []).findIndex(t => t.id === d.self);
+    $('r-state').textContent = (d.error ? d.error + ' · ' : '') + `${(d.teams || []).length} teams` + (me >= 0 ? ` · we are #${me + 1}` : '') + ` · updated ${clockS(d.fetched || Date.now() / 1000)}`;
+    $('board').replaceChildren(...(d.teams || []).map((t, i) => {
+      const tr = el('tr', t.id === d.self ? {class: 'me'} : {});
+      const bar = el('td'); const b = el('span', {class: 'bar'}); const fill = el('i'); fill.style.width = Math.max(0, Math.min(100, +t.progress_pct || 0)) + '%';
+      b.append(fill); bar.append(b, document.createTextNode(Math.round(+t.progress_pct || 0) + '%' + (t.total ? ` · ${t.done}/${t.total}` : '')));
+      const conn = el('td'); conn.append(el('span', {class: 'tag ' + (t.status === 'done' ? 'passed' : t.connection === 'stalled' ? 'stale' : t.status === 'waiting_on_human' ? 'waiting' : t.connection === 'live' ? 'running' : '')}, t.name));
+      const stage = t.stage ? `${t.stage}` + (t.stage_count ? ` (${t.stage_index}/${t.stage_count})` : '') : '-';
+      tr.append(el('td', {}, t.finish_rank ? '🏁' + t.finish_rank : i + 1), conn, el('td', {}, stage), bar,
+        el('td', {}, t.tests ? `${t.tests.passed} ✓ ${t.tests.failed ? t.tests.failed + ' ✗' : ''}` : '-'),
+        el('td', {}, t.tokens ? fmt(t.tokens) : '-'), el('td', {}, t.human || 0), el('td', {title: t.now}, clip(t.now || '', 60)));
+      return tr;
+    }));
+    $('bfeed').replaceChildren(...(d.feed || []).map(f => {
+      const li = el('li'); li.append(el('span', {class: 't num'}, f.at ? clock(f.at / 1000) + ' ' : ''), el('b', {}, f.team), document.createTextNode(' · ' + f.text));
+      return li;
+    }));
+  } catch (e) { $('r-state').textContent = 'server not reachable'; }
+}
+setInterval(loadBoard, 15000); loadBoard();
+$('rivals').addEventListener('toggle', loadBoard);
 async function loadLogNames() {
   try {
     const r = await fetch('/api/logs', {headers: {'X-Proofline': '1'}});

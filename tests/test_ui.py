@@ -493,3 +493,42 @@ def test_transcript_endpoint_names_only_and_redacted(tmp_path):
         assert _get(base, "/api/transcript?name=0003-T1-edit1.json", header=False)[0] == 403
     finally:
         srv.shutdown()
+
+
+def test_board_proxy_ranks_caches_and_trims(tmp_path):
+    hits = []
+
+    class B(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            hits.append((self.path, self.headers.get("User-Agent"), self.headers.get("Authorization")))
+            body = json.dumps({"server_time": 1, "stall_seconds": 180, "feed": [
+                {"team_name": "<b>X</b>", "kind": "stage", "text": "y" * 900, "at": 5}], "teams": [
+                {"id": "a", "name": "A", "connection": "live", "status": "working", "progress_pct": 40, "tests": {"passed": 3, "failed": 0}},
+                {"id": "proofline", "name": "Proofline", "connection": "live", "status": "working", "progress_pct": 40,
+                 "tests": {"passed": 9, "failed": 1}, "usage": {"input_tokens": 10, "output_tokens": 5}, "secret": "x"},
+                {"id": "c", "name": "C", "connection": "stalled", "status": "done", "finish_rank": 1, "progress_pct": 100},
+                {"id": "d", "name": "D", "connection": "waiting", "status": None}]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.end_headers()
+            self.wfile.write(body)
+    bs = ThreadingHTTPServer(("127.0.0.1", 0), B)
+    threading.Thread(target=bs.serve_forever, daemon=True).start()
+    cfg, srv, base = _control_env(tmp_path)
+    srv.control.cfg.setdefault("report", {}).setdefault("floor", {})["url"] = f"http://127.0.0.1:{bs.server_port}/v1/events"
+    try:
+        code, res = _get(base, "/api/board")
+        assert code == 200 and [t["id"] for t in res["teams"]] == ["c", "proofline", "a", "d"]
+        assert res["self"] == "proofline" and res["counts"] == {"live": 2, "stalled": 1, "done": 1, "waiting_on_human": 0, "waiting": 1}
+        me = res["teams"][1]
+        assert me["tests"] == {"passed": 9, "failed": 1} and me["tokens"] == 15 and "secret" not in me
+        assert len(res["feed"][0]["text"]) <= 300
+        assert _get(base, "/api/board")[0] == 200 and len(hits) == 1, "cached for 15 s"
+        assert hits[0][0] == "/v1/board" and hits[0][1] == "proofline-factory/1.0" and hits[0][2] is None
+        assert _get(base, "/api/board", header=False)[0] == 403
+    finally:
+        srv.shutdown()
+        bs.shutdown()

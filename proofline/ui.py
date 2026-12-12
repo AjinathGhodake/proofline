@@ -12,6 +12,7 @@ import signal
 import subprocess
 import threading
 import time
+import urllib.request
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -528,6 +529,64 @@ class Control:
 
     logs_run = staticmethod(subprocess.run)
 
+    # ---- rivals: the scoreboard's public read endpoint, fetched here (never by the page), cached, read-only ----
+    _board = (0.0, None)
+
+    def board(self):
+        now = time.time()
+        if self._board[1] is not None and now - self._board[0] < 15:
+            return 200, self._board[1]
+        fl = (self.cfg.get("report") or {}).get("floor") or {}
+        url = str(fl.get("url") or "")
+        if "/v1/" not in url:
+            return 200, {"error": "scoreboard URL not set", "teams": [], "feed": [], "counts": {}}
+        try:
+            req = urllib.request.Request(url.rsplit("/v1/", 1)[0] + "/v1/board",
+                                         headers={"User-Agent": "proofline-factory/1.0", "Accept": "application/json"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                raw = json.loads(r.read(3_000_000))
+        except Exception as e:
+            out = dict(self._board[1] or {"teams": [], "feed": [], "counts": {}})
+            out["error"] = f"scoreboard not reachable ({type(e).__name__})"
+            return 200, out
+
+        def txt(v, n=120):
+            return str(v)[:n] if v is not None else ""
+
+        def num(v):
+            return v if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+        teams = []
+        for t in raw.get("teams") or []:
+            if not isinstance(t, dict):
+                continue
+            tests = t.get("tests") if isinstance(t.get("tests"), dict) else None
+            usage = t.get("usage") if isinstance(t.get("usage"), dict) else {}
+            prog = t.get("progress") if isinstance(t.get("progress"), dict) else {}
+            teams.append({
+                "id": txt(t.get("id"), 60), "name": txt(t.get("name"), 60), "connection": txt(t.get("connection"), 20),
+                "status": txt(t.get("status"), 30), "stage": txt(t.get("stage"), 40),
+                "stage_index": num(t.get("stage_index")), "stage_count": num(t.get("stage_count")),
+                "progress_pct": num(t.get("progress_pct")) or 0, "done": num(prog.get("done")), "total": num(prog.get("total")),
+                "now": txt(t.get("now"), 160), "finish_rank": num(t.get("finish_rank")),
+                "tests": {"passed": num(tests.get("passed")) or 0, "failed": num(tests.get("failed")) or 0} if tests else None,
+                "tokens": (num(usage.get("input_tokens")) or 0) + (num(usage.get("output_tokens")) or 0),
+                "human": num(t.get("human_interventions")) or 0, "last_seen": num(t.get("last_seen")),
+            })
+        teams.sort(key=lambda t: (t["finish_rank"] is None, t["finish_rank"] or 0, -t["progress_pct"],
+                                  -((t["tests"] or {}).get("passed") or 0)))
+        counts = {"live": 0, "stalled": 0, "done": 0, "waiting_on_human": 0, "waiting": 0}
+        for t in teams:
+            if t["connection"] in ("live", "stalled", "waiting"):
+                counts[t["connection"]] += 1
+            if t["status"] in ("done", "waiting_on_human"):
+                counts[t["status"]] += 1
+        feed = [{"team": txt(f.get("team_name"), 60), "kind": txt(f.get("kind"), 20), "text": txt(f.get("text"), 300),
+                 "at": num(f.get("at"))} for f in (raw.get("feed") or [])[:60] if isinstance(f, dict)]
+        out = {"teams": teams, "feed": feed, "counts": counts, "self": txt(fl.get("team") or "proofline", 60),
+               "fetched": now}
+        self._board = (now, out)
+        return 200, out
+
     def transcript(self, name: str | None):
         if not name or not TRANSCRIPT_RE.match(name):
             return 400, {"error": "unknown transcript"}
@@ -615,6 +674,10 @@ def make_server(cfg: dict, host: str = "127.0.0.1", port: int = 8790) -> Threadi
                         return self._json(403, {"error": "forbidden"})
                     q = dict(p.split("=", 1) for p in self.path.partition("?")[2].split("&") if "=" in p)
                     self._json(*control.transcript(q.get("name")))
+                elif path == "/api/board":
+                    if self.headers.get("X-Proofline") != "1" or control is None:
+                        return self._json(403, {"error": "forbidden"})
+                    self._json(*control.board())
                 elif path == "/api/logs":
                     if self.headers.get("X-Proofline") != "1" or control is None:
                         return self._json(403, {"error": "forbidden"})
