@@ -144,6 +144,13 @@ label .muted { font-weight: 400; color: var(--faint); }
 .allclear { display: flex; align-items: center; gap: 10px; color: var(--dim); padding: 4px 2px; }
 .question .q-list { margin: 2px 0 4px 22px; padding: 0; }
 .question .q-list li { margin: 3px 0; }
+.replies .q-list { margin: 2px 0 4px 22px; padding: 0; max-height: 40vh; overflow: auto; }
+.replies .q-list li { margin: 3px 0; }
+.reply-t { white-space: pre-wrap; overflow-wrap: anywhere; }
+.msg-list { list-style: none; margin: 12px 0 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.msg-list li { background: var(--bg); border: 1px solid var(--line); border-radius: var(--r-sm); padding: 8px 10px; overflow-wrap: anywhere; }
+.msg-t { white-space: pre-wrap; max-height: 6.5em; overflow: hidden; }
+.msg-r { margin-top: 4px; font-size: 13px; }
 
 /* ---------- pipeline ---------- */
 .line { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 10px; position: relative; }

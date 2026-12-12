@@ -5,7 +5,7 @@ export type Tone = 'ok' | 'warn' | 'bad' | 'info' | 'mute';
 const TONE: Record<string, Tone> = {
   passed: 'ok', 'already-satisfied': 'ok', ok: 'ok', streaming: 'ok', green: 'ok', working: 'ok', running: 'info', applying: 'info',
   pending: 'mute', waiting: 'warn', rate_limited: 'warn', stalled: 'warn', stopping: 'warn',
-  blocked: 'bad', failed: 'bad', reverted: 'bad', stale: 'mute', breaker: 'bad', key_rejected: 'bad', stopped: 'mute',
+  blocked: 'bad', failed: 'bad', reverted: 'bad', stale: 'mute', skipped: 'mute', breaker: 'bad', key_rejected: 'bad', stopped: 'mute',
   standby: 'mute', idle: 'mute', cached: 'mute', done: 'ok',
 };
 export const toneOf = (status: string): Tone => TONE[status] || 'mute';

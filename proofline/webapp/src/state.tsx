@@ -2,7 +2,9 @@ import { createContext, ReactNode, useCallback, useContext, useEffect, useRef, u
 import { ApiError, post, runStateOf, Snapshot } from './api';
 
 // Same rule as ui.apply_run_state, for a server started before that fix: a stopped run shows nobody at work.
+// Messages and replies are missing from a server older than message routing.
 function normalize(s: Snapshot): Snapshot {
+  s = { ...s, messages: s.messages || [], replies: s.replies || [] };
   if (s.run_state) return s;
   const st = runStateOf(s);
   if (st === 'stopped' || st === 'idle' || st === 'done')

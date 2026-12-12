@@ -10,6 +10,7 @@ const GROUPS: { key: string; label: string; test: (t: Task) => boolean }[] = [
   { key: 'pending', label: 'Waiting', test: t => !SHIPPED.includes(t.status) && !REJECTED.includes(t.status) && t.status !== 'running' && t.status !== 'applying' },
   { key: 'shipped', label: 'Shipped', test: t => SHIPPED.includes(t.status) },
   { key: 'stale', label: 'Replaced by a newer story', test: t => t.status === 'stale' },
+  { key: 'skipped', label: 'Skipped', test: t => t.status === 'skipped' },
 ];
 
 type GroupBy = 'status' | 'req';

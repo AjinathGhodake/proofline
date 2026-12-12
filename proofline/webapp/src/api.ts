@@ -21,6 +21,9 @@ export interface Call {
 export interface FeedItem { ts?: number; kind: string; text: string }
 export interface Live { tag: string; model: string; est_tokens: number; started: number; tail?: string; ts?: number }
 export interface Human { questions: number; interventions: number; pending: boolean; question?: string[] }
+// A message a person sent: how the router read it, what was done (empty while it waits for the task to end), any reply.
+export interface Message { key: string; text: string; read_as: string; kind: string; outcome: string; reply: string; at?: number | null }
+export interface Reply { ts?: number; text: string }
 export interface Setup {
   gh_repo?: string | null; hard_stop?: string | null; floor_url?: string | null; brief_chars: number; brief: string;
   brief_path?: string | null; repo_path: string; cloned: boolean; floor_token_set: boolean;
@@ -33,6 +36,7 @@ export interface Snapshot {
   totals: { calls: number; ok: number; failed: number; cached: number; in_tokens: number; out_tokens: number; live_tokens: number; tok_per_s: number; avg_latency: number };
   models: Model[]; tasks: Task[]; tests: { passed: number; failed: number } | null; last_green: string | null;
   crs: { id: string; status: string; source: string; green: boolean }[];
+  messages: Message[]; replies: Reply[];
   human: Human; restarts: number; heartbeat_age: number | null; live: Live | null; workers: Worker[];
   calls: Call[]; feed: FeedItem[]; control: Control | null;
 }
@@ -76,5 +80,5 @@ export function runStateOf(s: Snapshot): RunState {
 }
 
 export const FAILED = ['blocked', 'failed', 'reverted'];
-export const REJECTED = [...FAILED, 'stale'];
+export const REJECTED = [...FAILED, 'stale', 'skipped'];
 export const SHIPPED = ['passed', 'already-satisfied'];

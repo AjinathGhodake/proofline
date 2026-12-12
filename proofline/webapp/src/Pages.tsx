@@ -126,6 +126,26 @@ export function Logs() {
   );
 }
 
+// ---------- Messages people sent: how each was read, what was done, any reply ----------
+function Messages({ snap }: { snap: Snapshot }) {
+  if (!snap.messages.length) return null;
+  return (
+    <ul className="msg-list" aria-label="Messages sent">
+      {snap.messages.map(m => (
+        <li key={m.key}>
+          <div className="msg-t">{m.text}</div>
+          <div className="msg-r">
+            {m.at ? <span className="muted">{clock(m.at)} · </span> : null}
+            <b>{m.read_as || 'Reading it…'}</b>
+          </div>
+          <div className="msg-r muted">{m.outcome ? 'Done: ' + m.outcome : m.read_as ? 'Waiting: applied when the current task ends' : ''}</div>
+          {m.reply && <div className="msg-r reply-t">{m.reply}</div>}
+        </li>
+      ))}
+    </ul>
+  );
+}
+
 // ---------- Setup ----------
 const FIELDS = ['f-brief', 'f-repo', 'f-stop', 'f-floor'] as const;
 
@@ -160,7 +180,7 @@ export function SetupPage({ snap }: { snap: Snapshot }) {
     if (r.ok) { FIELDS.forEach(k => store.del('draft:' + k)); setToken(''); setDirty(false); }
   };
   const clone = async () => { if ((await run('/api/setup', { gh_repo: f['f-repo'].trim() }, 'Repo saved')).ok) run('/api/clone', {}); };
-  const addStory = async () => { if ((await run('/api/story', { text: story }, 'Story added to the inbox')).ok) { setStory(''); store.del('draft:f-story'); } };
+  const addStory = async () => { if ((await run('/api/story', { text: story }, 'Sent: the factory reads it in a few seconds')).ok) { setStory(''); store.del('draft:f-story'); } };
   const steps = [
     { done: su.brief_chars > 0, label: 'Problem statement', sub: su.brief_chars ? `${fmt(su.brief_chars)} characters saved` : 'not saved yet' },
     { done: !!su.gh_repo, label: 'Repository', sub: su.gh_repo || 'not set' },
@@ -191,12 +211,13 @@ export function SetupPage({ snap }: { snap: Snapshot }) {
         </div>
       </Panel>
 
-      <Panel title="Add a story by hand" actions={<span className="muted small">fallback when it doesn't arrive as a GitHub issue</span>}>
-        <textarea rows={4} value={story} onChange={e => { setStory(e.target.value); store.set('draft:f-story', e.target.value); }} placeholder="As a … I want … so that …" aria-label="Story" />
+      <Panel title="Tell the factory something" actions={<span className="muted small">a new story, a change, an instruction about a task, or a question</span>}>
+        <textarea rows={4} value={story} onChange={e => { setStory(e.target.value); store.set('draft:f-story', e.target.value); }} placeholder="As a … I want … so that …  ·  T03: break it into smaller steps  ·  what is R2 for?" aria-label="Message" />
         <div className="form-actions">
-          <Btn onClick={addStory} disabled={!c.running || !story.trim()} busy={pending === '/api/story'} title={c.running ? '' : 'Start the factory first'}>Add story</Btn>
-          {!c.running && <span className="muted small">Start the factory first: a story added before the start is not picked up.</span>}
+          <Btn onClick={addStory} disabled={!c.running || !story.trim()} busy={pending === '/api/story'} title={c.running ? '' : 'Start the factory first'}>Send</Btn>
+          {!c.running && <span className="muted small">Start the factory first: a message sent before the start is not picked up.</span>}
         </div>
+        <Messages snap={snap} />
       </Panel>
 
       <Panel title="Run output" actions={<span className="muted small">{c.running ? `running${c.since ? ' since ' + clock(c.since) : ''}` : 'last lines of run.sh'}</span>}>

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { FAILED, runStateOf, SHIPPED, Snapshot, Worker } from './api';
+import { FAILED, REJECTED, runStateOf, SHIPPED, Snapshot, Worker } from './api';
 import { useControls } from './controls';
 import { FactoryFloor } from './FactoryFloor';
 import { FeedList } from './Activity';
@@ -35,11 +35,13 @@ function Attention({ snap, openTask, go }: { snap: Snapshot; openTask: (id: stri
   const ctl = useControls(snap);
   const state = runStateOf(snap);
   const failed = snap.tasks.filter(t => FAILED.includes(t.status));
-  const left = snap.tasks.filter(t => !SHIPPED.includes(t.status) && t.status !== 'stale' && !FAILED.includes(t.status)).length;
+  const left = snap.tasks.filter(t => !SHIPPED.includes(t.status) && !REJECTED.includes(t.status)).length;
   const held = snap.models.filter(m => ['rate_limited', 'breaker', 'key_rejected'].includes(m.state));
   const items: JSX.Element[] = [];
+  const [repliesSeen, setRepliesSeen] = useStored('replies-seen', 0);
 
   if (snap.human.pending) items.push(<Question key="q" snap={snap} />);
+  if (snap.replies.some(r => (r.ts || 0) > repliesSeen)) items.push(<Replies key="replies" snap={snap} seen={repliesSeen} onSeen={setRepliesSeen} />);
   if (state === 'stalled') items.push(
     <div key="stall" className="att t-warn">
       <Dot tone="warn" pulse />
@@ -108,6 +110,21 @@ function Question({ snap }: { snap: Snapshot }) {
       <textarea value={text} onChange={e => setText(e.target.value)} placeholder="Your answer (logged as a human intervention)" rows={3}
         onKeyDown={e => { if ((e.metaKey || e.ctrlKey) && e.key === 'Enter' && text.trim()) send(); }} aria-label="Your answer" />
       <div className="att-row end"><span className="muted small">⌘↵ to send</span><Btn variant="primary" small onClick={send} disabled={!text.trim()} busy={pending === '/api/answer'}>Send answer</Btn></div>
+    </div>
+  );
+}
+
+// Replies to messages people sent (answers to questions, commands it could not apply), until someone has read them.
+function Replies({ snap, seen, onSeen }: { snap: Snapshot; seen: number; onSeen: (ts: number) => void }) {
+  const fresh = snap.replies.filter(r => (r.ts || 0) > seen);
+  return (
+    <div className="att t-info col replies">
+      <div className="att-row">
+        <Dot tone="info" />
+        <div className="att-b"><b>The factory replied to {fresh.length === 1 ? 'a message' : `${fresh.length} messages`}.</b></div>
+        <div className="att-a"><Btn small variant="ghost" onClick={() => onSeen(Math.max(...fresh.map(r => r.ts || 0)))}>Mark as read</Btn></div>
+      </div>
+      <ul className="q-list">{fresh.map((r, i) => <li key={i}>{r.ts ? <span className="muted small">{clock(r.ts)} · </span> : null}<span className="reply-t">{r.text}</span></li>)}</ul>
     </div>
   );
 }
