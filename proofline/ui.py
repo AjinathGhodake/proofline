@@ -84,6 +84,28 @@ def _feed_text(kind: str, d: dict) -> str:
     return f"{kind.replace('.', ' ')}{': ' + rest if rest else ''}"[:200]
 
 
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*[A-Za-z]")
+
+
+def _task_details(t: dict) -> dict:
+    """What the page's task pop-up shows: files, test, steps, dependencies, times and the last notes (no colour codes,
+    secrets masked, each note cut to 2,000 characters)."""
+    def strs(v, n=40):
+        return [str(x)[:300] for x in v[:n]] if isinstance(v, list) else []
+    steps = t.get("steps")
+    if isinstance(steps, str):  # sometimes stored as the text of a list
+        try:
+            import ast
+            steps = ast.literal_eval(steps) if steps.strip().startswith("[") else [steps]
+        except (ValueError, SyntaxError):
+            steps = [steps]
+    num = lambda v: v if isinstance(v, (int, float)) and not isinstance(v, bool) else None  # noqa: E731
+    return {"kind": str(t.get("kind") or ""), "files": strs(t.get("files")), "new_files": strs(t.get("new_files")),
+            "test_file": str(t.get("test_file") or ""), "steps": strs(steps if isinstance(steps, list) else []),
+            "deps": strs(t.get("deps")), "started_at": num(t.get("started_at")), "finished_at": num(t.get("finished_at")),
+            "notes": [redact(ANSI_RE.sub("", str(x)))[:2000] for x in (t.get("notes") or [])[-3:]]}
+
+
 class _Tail:
     """Reads only the new, complete lines of a growing jsonl file."""
 
@@ -217,7 +239,7 @@ class Snapshotter:
             live = None
         phase = st.get("phase") or "idle"
         tasks = [{"id": t.get("id"), "title": t.get("title", ""), "status": t.get("status", ""),
-                  "attempts": t.get("attempts", 0), "req_ids": t.get("req_ids", [])}
+                  "attempts": t.get("attempts", 0), "req_ids": t.get("req_ids", []), **_task_details(t)}
                  for t in st.get("tasks", []) if t.get("status") != "superseded"]
         running = next((t for t in tasks if t["status"] == "running"), None)
         hb_age = round(now - float(hb["ts"]), 1) if hb.get("ts") else None

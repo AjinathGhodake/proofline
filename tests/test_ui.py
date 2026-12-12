@@ -504,3 +504,18 @@ def test_saved_brief_comes_back_after_reload(tmp_path):
         assert su["brief"] == "Build the loan tracker.\nLine two."
     finally:
         srv.shutdown()
+
+
+def test_task_details_for_the_popup(tmp_path):
+    (tmp_path / "state.json").write_text(json.dumps({"phase": "tasks", "tasks": [{
+        "id": "T01", "title": "Reading list model", "status": "blocked", "attempts": 3, "req_ids": ["R2"],
+        "kind": "build", "files": ["backend/models/index.js"], "new_files": ["backend/migrations/x.js"],
+        "test_file": "backend/models/index.t01.test.js", "steps": "['Create model', 'Add migration']", "deps": ["T00"],
+        "started_at": 100.0, "finished_at": 200.0,
+        "notes": ["failed: \u001b[31mFAIL\u001b[39m key sk-abcdefghijklmnopqrstuvwxyz123456 " + "z" * 5000]}]}))
+    t = ui.Snapshotter(_cfg(tmp_path)).build()["tasks"][0]
+    assert t["files"] == ["backend/models/index.js"] and t["new_files"] == ["backend/migrations/x.js"]
+    assert t["test_file"].endswith("t01.test.js") and t["deps"] == ["T00"] and t["kind"] == "build"
+    assert t["steps"] == ["Create model", "Add migration"] and t["started_at"] == 100.0 and t["finished_at"] == 200.0
+    n = t["notes"][-1]
+    assert "\u001b" not in n and "FAIL" in n and "sk-abcdefghijklmnopqrstuvwxyz123456" not in n and len(n) <= 2000
