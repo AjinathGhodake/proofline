@@ -348,7 +348,8 @@ def requeue_blocked(ctx) -> bool:
     need = float(ctx.cfg["tasks"].get("max_minutes", 12)) * 60 * 0.5
     if limit <= 0 or ctx.stop_new_at() - time.time() < need:
         return False
-    again = [t for t in st["tasks"] if t["status"] == "blocked" and t.get("auto_retries", 0) < limit]
+    again = [t for t in st["tasks"] if t["status"] == "blocked" and t.get("auto_retries", 0) < limit
+             and not t.get("split_from")]
     changed = False
     for t in again:
         n = t.get("auto_retries", 0)
@@ -392,6 +393,11 @@ def split_task(ctx, t: dict, guidance: str = "", proposal: list[dict] | None = N
         for k in ("allow_test_edits", "cr_version"):
             if t.get(k) is not None:
                 s[k] = t[k]
+        # the end of the automatic ladder for this line of work: no retry or split of a sub-task without a person
+        s["split_from"], s["auto_retries"] = t["id"], int(ctx.cfg["tasks"].get("retry_blocked", 2))
+        notes = list(t.get("guidance") or []) + ([guidance] if guidance else [])
+        if notes:
+            s["guidance"] = notes
     ids = [s["id"] for s in subs]
     first_pending = next((i for i, x in enumerate(st["tasks"]) if x["status"] == "pending"), len(st["tasks"]))
     st["tasks"][first_pending:first_pending] = subs

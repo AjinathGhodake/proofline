@@ -135,3 +135,15 @@ def test_skipped_tasks_are_not_counted_live(tmp_path):
                       cfg={"report": {"title": "t"}})
     (rd / "events.jsonl").write_text("")
     assert report.build(ctx)["tasks_total"] == 1
+
+
+def test_blocked_sub_task_is_not_retried_or_split_again(orch_ctx, fake_planner):
+    t = put(orch_ctx, blocked_task(auto_retries=1))
+    assert requeue_blocked(orch_ctx)
+    subs = [x for x in orch_ctx.state["tasks"] if x["id"] in t["superseded_by"]]
+    assert all(s["split_from"] == "T01" for s in subs)
+    for s in subs:
+        s["status"] = "blocked"
+    assert not requeue_blocked(orch_ctx)
+    assert all(s["status"] == "blocked" for s in subs)
+    assert not any(k in ("task.retry", "task.split") and d["task"] != "T01" for k, d in orch_ctx.events)

@@ -532,3 +532,13 @@ def test_requeue_for_retry_human_and_automatic():
     requeue_for_retry(a, human=False)
     assert (a["status"], a["attempts"], a["retries"], a["start_after"]) == ("pending", 3, 1, "x/m")
     assert "human_retries" not in a and "guidance" not in a
+
+
+def test_split_sub_tasks_carry_the_parent_hint_and_the_split_guidance(orch_env, fake_planner):
+    task(orch_env, "T03")["guidance"] = ["use the zebra helper"]
+    apply_message(orch_env.ctx, routed("task_command", "split", ["T03"], guidance="parse before you format"))
+    subs = [t for t in orch_env.ctx.state["tasks"] if t["id"] in task(orch_env, "T03")["superseded_by"]]
+    assert subs
+    for s in subs:
+        msg = opening_message(orch_env.ctx, s, "tests/test_x.py")
+        assert "use the zebra helper" in msg and "parse before you format" in msg
