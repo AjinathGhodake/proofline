@@ -58,6 +58,9 @@ def test_live_json_written_and_cleared(tmp_path):
     last = json.loads(seen[-1])
     assert last["tag"] == "T2-edit1" and last["model"] == "event/qwen3-coder-next"
     assert last["chars"] > 0 and last["est_tokens"] == last["chars"] // 4
+    assert last["tail"] and last["tail"] in "abcd" * 10 + "efgh" * 10 + "ijkl" * 10 + "mnop" * 10 and len(last["tail"]) <= 400
+    calls = [json.loads(x) for x in (tmp_path / "llm_calls.jsonl").read_text().splitlines()]
+    assert calls[-1]["transcript"] == "0001-T2-edit1.json" and (tmp_path / "transcripts" / "0001-T2-edit1.json").exists()
     assert all("SECRET" not in s and "Authorization" not in s for s in seen)
     assert not (tmp_path / "live.json").exists(), "live.json must be removed when the call ends"
 
@@ -454,5 +457,39 @@ def test_docker_logs_run_in_repo_with_context(tmp_path):
         assert code == 200 and "ready" in res["text"] and "ghp_abcdefghijklmnopqrstuvwxyz0123456789" not in res["text"]
         assert seen["cmd"][:3] == ["docker", "compose", "logs"] and seen["cwd"] == str(tmp_path / "target")
         assert seen["ctx"] == "desktop-linux"
+    finally:
+        srv.shutdown()
+
+
+def test_snapshot_lists_recent_calls_newest_first(tmp_path):
+    _jsonl(tmp_path / "llm_calls.jsonl", [
+        {"model": "event/m1", "tag": "T1-test", "ok": True, "cached": False, "latency": 2.0, "prompt_tokens": 100,
+         "completion_tokens": 40, "attempt": 1, "transcript": "0001-T1-test.json", "ts": 1000.0},
+        {"model": "event/m1", "tag": "T1-edit1", "ok": False, "error": "http 429", "ts": 1001.0},
+    ])
+    s = ui.Snapshotter(_cfg(tmp_path)).build()
+    assert [c["tag"] for c in s["calls"]] == ["T1-edit1", "T1-test"]
+    assert s["calls"][1]["transcript"] == "0001-T1-test.json" and s["calls"][1]["worker"] == "test_writer"
+    assert s["calls"][0]["result"] == "failed"
+
+
+def test_model_events_in_plain_words():
+    assert ui._feed_text("llm.endpoint_started", {"endpoint": "local"}) == "Started the local backup model (local)"
+    t = ui._feed_text("context.component_docs", {"components": ["table", "dialog"]})
+    assert "table" in t and "dialog" in t
+    assert "rules" in ui._feed_text("context.agent_rules", {"files": ["AGENTS.md"]})
+
+
+def test_transcript_endpoint_names_only_and_redacted(tmp_path):
+    cfg, srv, base = _control_env(tmp_path)
+    td = tmp_path / "run" / "transcripts"
+    td.mkdir(parents=True)
+    (td / "0003-T1-edit1.json").write_text(json.dumps({"model": "m", "tag": "T1-edit1", "messages": [
+        {"role": "user", "content": "use key sk-abcdefghijklmnopqrstuvwxyz123456"}], "reply": "done"}))
+    try:
+        code, res = _get(base, "/api/transcript?name=0003-T1-edit1.json")
+        assert code == 200 and res["reply"] == "done" and "sk-abcdefghijklmnopqrstuvwxyz123456" not in json.dumps(res)
+        assert _get(base, "/api/transcript?name=../state.json")[0] == 400
+        assert _get(base, "/api/transcript?name=0003-T1-edit1.json", header=False)[0] == 403
     finally:
         srv.shutdown()
