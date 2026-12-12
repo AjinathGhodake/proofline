@@ -49,7 +49,8 @@
 Measured: event probe 2.0 s, JSON + both edit formats OK, no thinking; an edit-sized call (6k in, 1.2k out) took
 109 s (~11 tok/s end to end) at 12:37 PM. Local probe 6.7 s, JSON + both edit formats OK.
 
-**Local backup server** (loopback only, ~13 GB of memory, so quit other apps first):
+**Local backup server** (loopback only, ~13 GB of memory). Stopped by default since 12:50 PM; `factory.yaml` has a
+`start_cmd`, so Proofline starts it by itself the first time a call falls back to it. By hand:
 
 ```sh
 cd ~/.proofline && nohup mlx_lm.server --model mlx-community/Qwen3-Coder-30B-A3B-Instruct-3bit \
