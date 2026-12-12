@@ -392,8 +392,8 @@ git commit -m "Agent loop per task: tools, gates on done with feedback, step bud
 
 **Files:**
 - Modify: `proofline/orchestrator.py:313-331` (`requeue_blocked`), add `split_task`
-- Modify: `proofline/ui.py:844-905` (`retry_failed`: keep the mechanics; drop `attempts=0` reliance for the agent worker; record `t["human_retries"]`)
-- Modify: `proofline/report.py`, `proofline/floor.py:123`, `proofline/ui.py:284` (treat `"skipped"` like `"superseded"` wherever live tasks are filtered; needed by Task 7)
+- Modify: `proofline/ui.py` (`retry_failed`: keep the mechanics; drop `attempts=0` reliance for the agent worker; record `t["human_retries"]`)
+- Modify: `proofline/report.py`, `proofline/floor.py`, `proofline/ui.py` (treat `"skipped"` like `"superseded"` wherever live tasks are filtered, Python side only; needed by Task 7). Line numbers moved after the React UI merge: find the filters by searching for `"superseded"`
 - Modify: `proofline/config.py` (`"retry_blocked": 2`)
 - Test: `tests/test_retry_split.py`
 
@@ -540,7 +540,11 @@ git commit -m "Message router: read each human message for intent with the run s
 - Modify: `proofline/cr.py:67-78` (`_found`: route inbox messages on the watcher thread)
 - Modify: `proofline/orchestrator.py` (add `apply_message`; `phase_tasks` drain loop; `ask_human`; `absorb_late_answer`)
 - Modify: `proofline/ui.py` (event labels for `human.message_routed` and `human.reply`; the Dispatcher shows the latest `read_as`; `/api/state` exposes the last 10 routed messages and replies)
-- Modify: `proofline/web/index.html:170-172` (label "Tell the factory something: a new story, a change, an instruction about a task, or a question"; button "Send"; list of recent messages with `read_as` and replies)
+- Modify: the React app in `proofline/webapp/src/` — never `proofline/web/index.html` by hand, and leave `proofline/web/legacy.html` alone:
+  - `Pages.tsx` "Add a story by hand" panel becomes "Tell the factory something" (helper text: "a new story, a change, an instruction about a task, or a question"), button "Send", still posting to `/api/story`, with a list of the last 10 messages showing each `read_as` and any reply;
+  - `Overview.tsx` needs-attention area shows new replies; `WorkOrders.tsx` gets a "Skipped" status filter next to "Replaced by a newer story";
+  - `api.ts`/`state.tsx` types for the new `/api/state` fields.
+- Build: `cd proofline/webapp && npm install && npm run build` (writes `proofline/web/index.html`; `tsc --noEmit` runs first and must pass); commit the rebuilt `proofline/web/index.html`
 - Modify: `proofline/report.py` ("Messages from people" section in `render_md`, `render_html` and `render_factory_md`; per task `steps` and `models` from `t["history"]`)
 - Modify: `README.md`, `INSTRUCTION.md` (message box, routing, agent loop, `REPLIES.md`, `tasks.worker`)
 - Test: `tests/test_message_wiring.py`
@@ -621,6 +625,7 @@ Expected: FAIL.
   - `phase_tasks` drain: `apply_message` for `source == "inbox"`, `apply_cr` otherwise.
   - `ask_human` routes each new `ANSWER.txt` text. `question` → `answer_question`, remember the text in `state["answers_seen"]`, keep waiting. Anything else → today's answer handling.
   - `absorb_late_answer` routes the same way. Non-answer, non-question kinds go to `apply_message` with a synthetic `cr` keyed `answer:<sha16>`.
+  - UI: change the React source as listed under Files, then run `cd proofline/webapp && npm run build` and check it exits 0.
 - [ ] **Step 4: Run the full suite**
 
 Run: `.venv/bin/python -m pytest -q`
@@ -629,7 +634,7 @@ Expected: all pass.
 - [ ] **Step 5: Commit**
 
 ```bash
-git add proofline/cr.py proofline/orchestrator.py proofline/ui.py proofline/web/index.html proofline/report.py README.md INSTRUCTION.md tests/test_message_wiring.py
+git add proofline/cr.py proofline/orchestrator.py proofline/ui.py proofline/webapp/src proofline/web/index.html proofline/report.py README.md INSTRUCTION.md tests/test_message_wiring.py
 git commit -m "Route human messages: read on arrival, shown back at once, applied between tasks; questions answered; report lists them"
 ```
 
