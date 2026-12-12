@@ -70,9 +70,9 @@ class FakeLLM:
         self.calls.append({"role": role, "messages": [dict(m) for m in messages], "tag": tag,
                            "start_after": start_after, "cache_salt": cache_salt})
         text, model = self.replies.pop(0)
-        fin = "stop"
+        fin, self.last_loop_cut = "stop", 0
         if isinstance(text, tuple):
-            text, fin = text[1], "length"
+            text, fin, self.last_loop_cut = text[1], "length", 500 if text[0] == "LOOP" else 0
         return Reply(text=text, model=model, latency=0.0, prompt_tokens=10, completion_tokens=5, finish_reason=fin)
 
     def models_for(self, role):
@@ -366,3 +366,24 @@ def test_history_records_why_an_attempt_was_cut_short(loop_env, exc, why):
     with pytest.raises(type(err)):
         run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
     assert why in loop_env.t["history"][-1]["ended"]
+
+
+def test_loop_cut_reply_is_not_reported_as_the_length_limit(loop_env):
+    loop_env.script([("LOOP", '{"action":"write","path":"tests/test_sub.py","content":"ab ab ab')] + happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    first = loop_env.observations()[0]
+    assert "repeat" in first and "length limit" not in first
+
+
+def test_start_after_pin_is_kept_while_the_attempt_runs(loop_env):
+    loop_env.t["start_after"] = "a/m"
+    seen = []
+    chat = loop_env.ctx.llm.chat
+
+    def watching(*a, **k):
+        seen.append(loop_env.t.get("start_after"))
+        return chat(*a, **k)
+    loop_env.ctx.llm.chat = watching
+    loop_env.script(happy(), models=["b/m"] * 5)
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert seen == ["a/m"] * 5 and "start_after" not in loop_env.t

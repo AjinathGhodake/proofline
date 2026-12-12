@@ -144,7 +144,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     tb = Toolbox(ctx, t, base, test_file)
     messages = [system(), {"role": "user", "content": opening_message(ctx, t, test_file)}]
     tpath = Path(ctx.run_dir) / "transcripts" / f"{tid}-a{attempt_no}-loop.json"
-    pin = t.pop("start_after", None)
+    pin = t.get("start_after")  # kept until the attempt ends, so a resume after a crash starts on the same model
     models: list[str] = []
     st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False}
     invalid = 0
@@ -152,6 +152,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     def record():
         if not st["recorded"]:
             st["recorded"] = True
+            t.pop("start_after", None)
             t.setdefault("history", []).append({"attempt_no": attempt_no, "models": list(models), "steps": st["step"],
                                                 "changed": list(tb.changed), "last_gate": st["last_gate"],
                                                 "ended": st["ended"] or st["last_gate"]})
@@ -196,7 +197,11 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                     why = str(e)
             if a is None:
                 invalid += 1
-                if rep.truncated:
+                if rep.truncated and getattr(ctx.llm, "last_loop_cut", 0):
+                    header = "[reply cut off]"
+                    text = (f"{header}\nYour reply started repeating itself, so it was cut there and nothing ran. "
+                            "Send one short JSON action, without repeating text.")
+                elif rep.truncated:
                     header = "[reply cut off]"
                     text = (f"{header}\nYour reply was cut off at the length limit before the action was complete, so "
                             "nothing ran. Send a smaller action: change a few lines with edit instead of rewriting a "
