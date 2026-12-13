@@ -172,7 +172,7 @@ class LLM:
 
     def models_for(self, role: str) -> list[str]:
         refs = list(self.roles.get(role) or self.roles.get("edit") or [])
-        for r in self.roles.values():
+        for r in ([] if self.m.get("strict_roles") and refs else self.roles.values()):
             for x in r:
                 if x not in refs:
                     refs.append(x)

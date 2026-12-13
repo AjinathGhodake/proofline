@@ -250,3 +250,13 @@ def test_restart_never_kills_another_program_on_the_port(tmp_path):
         assert p.poll() is None
     finally:
         p.kill()
+
+
+def test_strict_roles_keep_an_expensive_model_out_of_other_roles(tmp_path):
+    llm, srvs = make(tmp_path, "ok", [])
+    llm.roles = {"edit": ["fast/m"], "review": ["event/q"]}
+    assert llm.models_for("edit") == ["fast/m", "event/q"]
+    llm.m["strict_roles"] = True
+    assert llm.models_for("edit") == ["fast/m"] and llm.models_for("review") == ["event/q"]
+    for s in srvs:
+        s.shutdown()

@@ -28,6 +28,7 @@ DEFAULTS = {
     },
     "models": {
         "endpoints": [],            # [{name, base_url, api_key_env|api_key_file|api_key, headers, extra_body, path, timeout_s, retries, start_cmd, start_log, start_wait_s}]
+        "strict_roles": False,      # True: a role uses only its own list; False: every other listed model backs it up
         "roles": {},                # {plan: ["endpoint/model", ...], edit: [...], review: [...]}
         "max_concurrency": 2,
         "timeout_s": 180,
