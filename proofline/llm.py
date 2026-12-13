@@ -6,6 +6,7 @@ import hashlib
 import json
 import os
 import random
+import re
 import ssl
 import threading
 import time
@@ -290,6 +291,38 @@ class LLM:
                 self._beat(f"starting {ep['name']} model server")
                 time.sleep(3)
 
+    def _restart_server(self, ep: dict) -> bool:
+        """A local model server can lose its generation thread (out of memory) and still answer /models, so it looks up
+        while every call fails. Stop it, only if the process on the port really is start_cmd's, and start it again."""
+        import shlex
+        import signal
+        import subprocess
+        u = urlparse(ep["base_url"])
+        if not ep.get("start_cmd") or u.hostname not in ("127.0.0.1", "localhost") or not u.port:
+            return False
+        words = [w for w in shlex.split(ep["start_cmd"]) if not w.startswith("-")]
+        name = next((w for w in words if not re.match(r"(python[\d.]*|node|bash|sh|uv|uvx|env)$", os.path.basename(w), re.I)), None)
+        with self._start_lock:
+            try:
+                out = subprocess.run(["lsof", "-nP", f"-iTCP:{u.port}", "-sTCP:LISTEN", "-t"],
+                                     capture_output=True, text=True, timeout=10).stdout
+                pids = [int(x) for x in out.split()]
+                for pid in pids:
+                    cmd = subprocess.run(["ps", "-p", str(pid), "-o", "command="], capture_output=True, text=True,
+                                         timeout=10).stdout
+                    if not name or os.path.basename(name) not in cmd:
+                        return False
+                for pid in pids:
+                    os.kill(pid, signal.SIGKILL)  # its generation thread is gone: there is nothing to finish cleanly
+            except (OSError, ValueError, subprocess.SubprocessError):
+                return False
+            self._started.discard(ep["name"])
+            time.sleep(1)
+        if self.ev:
+            self.ev.emit("llm.endpoint_restarted", endpoint=ep["name"], why="its generation thread died (usually out of memory)")
+        self._ensure_started(ep)
+        return True
+
     def _note_speed(self, ref: str, r, has_fallback: bool):
         """A model that is slower than its endpoint's min_tok_s on `slow_calls` replies in a row (replies of at
         least 150 tokens) is skipped for `demote_s` seconds, so calls go to the next model in the chain; it is
@@ -437,6 +470,8 @@ class LLM:
         host = urlparse(url).hostname
         if host not in self.allow:
             raise EgressBlocked(f"host {host} is not in the endpoint allowlist")
+        if ep.get("context_tokens"):  # this endpoint's own limit, e.g. what fits in the Mac's memory
+            messages = fit(messages, int(int(ep["context_tokens"]) * 0.8) - max_tokens)
         if ep.get("no_think") and messages and messages[-1]["role"] == "user":  # Qwen3 soft switch
             messages = messages[:-1] + [{**messages[-1], "content": messages[-1]["content"] + "\n/no_think"}]
         body = {"model": model, "messages": messages, "max_tokens": max_tokens, "temperature": temperature}
@@ -460,7 +495,7 @@ class LLM:
             headers["Authorization"] = "Bearer " + api_key
         data_bytes = json.dumps(body).encode()
         self._ensure_started(ep)
-        err, empty = None, False
+        err, empty, restarted = None, False, False
         attempts = int(ep.get("retries") or self.m["retries"])
         if has_fallback:  # a later model can take the call: do not spend minutes on this one
             attempts = min(attempts, int(ep.get("retries_before_fallback") or self.m.get("retries_before_fallback", 2)))
@@ -513,6 +548,11 @@ class LLM:
                 except Exception:
                     detail = ""
                 err = f"http {e.code}: {detail}"
+                if "generation thread died" in detail and not restarted:
+                    restarted = True
+                    self._log(model=ref, tag=tag, ok=False, error=err[:300], attempt=attempt + 1)
+                    if self._restart_server(ep):
+                        continue
                 if e.code == 429:
                     ra = e.headers.get("Retry-After") if e.headers else None
                     ra_s = None

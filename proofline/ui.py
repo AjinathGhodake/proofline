@@ -64,6 +64,7 @@ def _feed_text(kind: str, d: dict) -> str:
         "llm.key_rejected": f"{model} rejected the key, skipped for an hour",
         "llm.waiting_for_models": f"All models cooling down, waiting {d.get('seconds', '')} s",
         "llm.endpoint_started": f"Started the local backup model ({d.get('endpoint', '')})",
+        "llm.endpoint_restarted": f"The local backup model had crashed: restarted it ({d.get('endpoint', '')})",
         "context.agent_rules": f"Gave the coder the repo's rules: {', '.join(map(str, d.get('files') or []))}",
         "context.component_docs": f"Gave the coder the UI kit rules + guides: {', '.join(map(str, d.get('components') or []))}",
         "llm.invalid_output": f"Model output did not parse ({d.get('tag', '')}), asking again",
