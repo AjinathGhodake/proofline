@@ -125,10 +125,8 @@ def _review_gate(ctx, t: dict, base: str, test_file: str, st: dict) -> GateResul
     ctx.ev.emit("review.done", task=t["id"], round=st["reviews"], ok=not problems, problems=problems)
     if not problems:
         return None
-    if st["reviews"] >= limit:
-        t.setdefault("notes", []).append("the reviewer still objects: " + " | ".join(problems)[:600])
-        ctx.state.setdefault("limitations", []).append(f"{t['id']}: the reviewer still objects: " + " | ".join(problems)[:400])
-        return None
+    if st["reviews"] >= limit:  # not passed: the retry ladder gives it to another model, then splits it
+        return _fail("review exhausted", f"the reviewer still objects after {st['reviews']} reviews: " + " | ".join(problems))
     return _fail("review", "an independent reviewer found that this does not really work yet:\n- " + "\n- ".join(problems))
 
 
@@ -306,6 +304,10 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                                 return commit_done(sha, g, "passed", f"agent: {st['step']} steps")
                             g = _fail("no change", "your edits changed nothing; make the change the task asks for")
                     st["last_gate"] = " ".join(f"{g.reason}: {g.feedback}".split())[:300]
+                    if g.reason == "review exhausted":
+                        _restore(ctx, base, None)
+                        st["ended"] = " ".join(g.feedback.split())[:600]
+                        return end("blocked", st["ended"])
                     header = f"[done refused: {g.reason}]"
                     obs = Observation(f"{header}\n{g.feedback}\nFix this, then call done again.", ok=False, header=header)
                 else:

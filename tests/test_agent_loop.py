@@ -485,11 +485,12 @@ def test_reviewer_objection_goes_back_to_the_agent(loop_env):
     assert [e["ok"] for e in loop_env.events("review.done")] == [False, True]
 
 
-def test_an_objection_that_stays_is_put_on_record(loop_env):
+def test_an_objection_that_stays_blocks_the_task_for_another_model(loop_env):
     reviewed(loop_env, NO, NO, NO)
     loop_env.script(happy() + [done(), done()])
-    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
-    assert "still objects" in loop_env.ctx.state["limitations"][0] and any("always 0" in n for n in loop_env.t["notes"])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "blocked"
+    assert "still objects after 3 reviews" in loop_env.t["notes"][-1] and "always 0" in loop_env.t["notes"][-1]
+    assert loop_env.worktree_clean_at_base() and "still objects" in loop_env.t["history"][-1]["ended"]
 
 
 def test_an_unusable_reviewer_does_not_block_work(loop_env):
