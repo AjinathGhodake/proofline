@@ -77,6 +77,10 @@ def _helpers(ctx, test: str, pkg: str) -> list[str]:
                 parts.append(seg)
         base = "/".join(parts)
         cands = [base + e for e in _JS_EXT] + [f"{base}/index{e}" for e in _JS_EXT[1:]]
+        m = re.search(r"\.([cm]?)js(x?)$", base)
+        if m:  # TypeScript's ESM style: './helpers.js' names the file helpers.ts
+            stem = base[:m.start()]
+            cands += [f"{stem}.{m.group(1)}ts{m.group(2)}", f"{stem}.tsx"]
         hit = next((c for c in cands if c in files), None)
         if hit and hit != test and hit not in out:
             out.append(hit)

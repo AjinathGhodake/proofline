@@ -72,6 +72,7 @@ DEFAULTS = {
         "full_suite_every": 1,      # run the full suite after every N passed tasks (1 = always)
         "full_suite_max_s": 120,    # if baseline is slower than this, use every 3
         "diff_cap_lines": 800,
+        "max_lost_lines": 20,       # agent worker: a task that shrinks an existing source file by this much is refused
         "whole_file_max_lines": 150,
         "worker": "agent",          # agent (one JSON action per turn, gates on done) | pipeline (the older fixed ladder)
         "max_steps": 30,            # agent worker: model turns per task attempt

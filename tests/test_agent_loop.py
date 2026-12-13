@@ -66,7 +66,7 @@ class FakeLLM:
     def __init__(self):
         self.replies, self.calls = [], []
 
-    def chat(self, role, messages, max_tokens=None, temperature=None, tag="", start_after=None, cache_salt=""):
+    def chat(self, role, messages, max_tokens=None, temperature=None, tag="", start_after=None, cache_salt="", until=None):
         self.calls.append({"role": role, "messages": [dict(m) for m in messages], "tag": tag,
                            "start_after": start_after, "cache_salt": cache_salt})
         text, model = self.replies.pop(0)
@@ -429,3 +429,27 @@ def test_interim_report_files_are_not_counted_against_the_next_task(loop_env):
     loop_env.ctx.git("add", "-f", "factory-logs")  # the final report still commits it
     assert loop_env.ctx.git.commit_all("report", logs=True)
     assert "factory-logs/events.jsonl" in _git(loop_env.repo, "show", "--name-only", "--format=", "HEAD").split()
+
+
+def test_same_refused_edit_three_times_switches_model(loop_env):
+    nope = act(action="edit", path="calc.py", old="not in the file", new="x")
+    loop_env.script([write_test_action(SUB_TEST), run_test(), nope, act(action="read", path="calc.py"), nope, nope,
+                     edit_add_subtract(), done()], models=["a/m"] * 6 + ["b/m"] * 2)
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    sw = loop_env.events("agent.model_switch")
+    assert len(sw) == 1 and sw[0]["to"] == "b/m" and "refused 3 times" in sw[0]["why"]
+    assert loop_env.calls[6]["start_after"] == "a/m" and loop_env.calls[5]["start_after"] is None
+    assert "refused 2 times" in loop_env.observations()[4]
+
+
+def test_done_is_refused_when_existing_code_was_thrown_away(loop_env):
+    body = "def keep():\n" + "".join(f"    value_{i} = {i}\n" for i in range(30)) + "    return value_0\n"
+    (loop_env.repo / "calc.py").write_text(CALC + "\n\n" + body)
+    _git(loop_env.repo, "commit", "-qam", "more")
+    base = loop_env.ctx.git.head()
+    sub = "\n\ndef subtract(a, b):\n    return a - b\n"
+    loop_env.script([write_test_action(SUB_TEST), run_test(), act(action="write", path="calc.py", content=CALC + sub), done(),
+                     act(action="write", path="calc.py", content=CALC + "\n\n" + body + sub), done()])
+    assert run_agent(loop_env.ctx, loop_env.t, base, far_future()) == "passed"
+    assert "done refused: incomplete" in loop_env.observations()[3] and "existing lines were deleted" in loop_env.observations()[3]
+    assert "value_29" in (loop_env.repo / "calc.py").read_text()

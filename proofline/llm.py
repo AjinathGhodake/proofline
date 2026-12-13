@@ -192,7 +192,9 @@ class LLM:
 
     def chat(self, role: str, messages: list[dict], max_tokens: int | None = None,
              temperature: float | None = None, tag: str = "", start_after: str | None = None,
-             cache_salt: str = "") -> Reply:
+             cache_salt: str = "", until=None) -> Reply:
+        """`until(text)` returns the length at which a streamed reply is complete, or None: the stream is cut there."""
+        self._tl.until = until
         mt = max(int(max_tokens or self.m["max_tokens"]), int(self.m.get("min_max_tokens", 1024)))
         messages = fit(messages, int(self.m["context_tokens"] * 0.8) - mt)
         temp = self.m["temperature"] if temperature is None else temperature
@@ -442,6 +444,12 @@ class LLM:
                 parts.append(delta["content"])
                 size += len(delta["content"])
                 self._live_write(size, t_start, parts)
+                until = getattr(self._tl, "until", None)
+                if until and "}" in delta["content"]:
+                    text = "".join(parts)
+                    end = until(text)
+                    if end is not None:
+                        return text[:end], {}, "stop"
                 if size >= next_check:  # stop a degenerate repetition loop instead of paying for it
                     next_check = size + 400
                     text = "".join(parts)

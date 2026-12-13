@@ -25,6 +25,9 @@ ORDER OF WORK:
 
 RULES:
 - Read before you edit; copy "old" text exactly from what you read. Change only what is needed, keep the existing style, do not add dependencies.
+- Add to what is there. Never delete or replace existing sections, routes or features unless the task asks for it.
+- Finish the behaviour for real: no empty handlers, no placeholder values or empty lists passed where real data belongs, no component that nothing shows. A button must call the real function or endpoint.
+- The test must use the behaviour the way a user or caller does (click the button and check what appears, call the endpoint with a real record from the seeded data and check the result), not only check that something exists.
 - Only the acceptance test file may be a test you write or change, unless the task removes behaviour.
 - Test command for the acceptance test: $test_cmd
 $rules

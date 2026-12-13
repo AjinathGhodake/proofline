@@ -224,3 +224,13 @@ def test_concurrent_calls_keep_their_own_transcripts(tmp_path):
         tr = json.loads((tmp_path / "transcripts" / r["transcript"]).read_text())
         assert tr["tag"] == r["tag"] and tr["reply"] == "re:" + tr["messages"][-1]["content"]
         assert r["reasoning_chars"] == len(tr["messages"][-1]["content"])  # its own reasoning, not another call's
+
+
+def test_stream_is_cut_after_the_first_action(tmp_path):
+    from proofline.agent_tools import first_action_end
+    parts = ['{"action": "ls", ', '"dir": "src"}', '{"action": "test"}', "[test: 1 passed]"]
+    llm = make_llm(tmp_path, stream=[{"content": c} for c in parts])
+    msgs = [{"role": "user", "content": "x"}]
+    r = llm.chat("edit", msgs, until=first_action_end)
+    assert r.text == '{"action": "ls", "dir": "src"}' and r.finish_reason == "stop"
+    assert llm.chat("edit", msgs, cache_salt="2").text == "".join(parts)  # other calls are left whole

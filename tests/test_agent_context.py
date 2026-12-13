@@ -142,3 +142,13 @@ def test_opening_message_separates_files_to_create(ctx_stub):
     new = next(ln for ln in m.splitlines() if ln.startswith("FILES THIS TASK CREATES"))
     assert "calc.py" in look and "pkg/plan.py" not in look
     assert "pkg/plan.py" in new and "do not exist yet" in new
+
+
+def test_helper_imported_as_js_is_found_as_ts(tmp_path):
+    _write(tmp_path, "package.json", "{}")
+    _write(tmp_path, "api/package.json", "{}")
+    _write(tmp_path, "api/src/app.ts", "export const a = 1\n")
+    _write(tmp_path, "api/test/helpers.ts", "export const useApp = 1\n")
+    _write(tmp_path, "api/test/auth.test.ts", 'import { useApp } from "./helpers.js"\n')
+    _git(tmp_path)
+    assert nearest_test(Ctx(tmp_path), "api/src/app.ts") == ("api/test/auth.test.ts", ["api/test/helpers.ts"])

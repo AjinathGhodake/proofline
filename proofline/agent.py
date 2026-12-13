@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import gates
 from .agent_context import compact, opening_message
-from .agent_tools import Observation, Toolbox, parse_action
+from .agent_tools import Observation, Toolbox, first_action_end, parse_action
 from .llm import DeadlineHit, LLMError
 from .protocol import ParseError
 from .spec import system
@@ -16,6 +16,7 @@ from .util import trim_output, write_json
 from .worker import TEST_CASE, TaskTimeout, _check_time, _finish, _green, _restore, commit_message, env_hint, guess_test_file
 
 MAX_INVALID = 3
+MAX_SAME_REFUSED = 3  # the same refused edit/write/run this many times: another model takes over
 GATE_OUT = 3000
 
 
@@ -49,6 +50,9 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
     problems = gates.anticheat(ctx, base, protected=None, allow_test_changes=allow, allow_test_delete=removal)
     if problems:
         return _fail("guard", "the change fails these checks:\n" + "\n".join(problems[:10]))
+    hollow = gates.hollow(ctx, t, base)
+    if hollow:
+        return _fail("incomplete", "the change is not a finished, working feature:\n" + "\n".join(hollow[:10]))
     for p, old in tb.red_snapshot.items():
         f = Path(ctx.root) / p
         now = f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
@@ -148,6 +152,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     models: list[str] = []
     st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False}
     invalid = 0
+    refused: dict[tuple, int] = {}
 
     def record():
         if not st["recorded"]:
@@ -181,7 +186,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
             _check_time(deadline)
             ctx.beat(f"{tid} step {step + 1}")
             rep = ctx.llm.chat("edit", compact(messages, budget), tag=f"{tid}-s{step}",
-                               cache_salt=f"{tid}:{attempt_no}:{step}", start_after=pin)
+                               cache_salt=f"{tid}:{attempt_no}:{step}", start_after=pin, until=first_action_end)
             st["step"] = step + 1
             if rep.model and rep.model not in models:
                 models.append(rep.model)
@@ -249,6 +254,16 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                     obs = tb.run(a)
                     if not obs.ok and a.name in ("edit", "write", "run"):
                         ctx.ev.emit("agent.refused", task=tid, action=a.name, why=obs.text.splitlines()[0][:300])
+                        key = (a.name, str(a.args.get("path") or a.args.get("cmd")), str(a.args.get("old") or "").strip())
+                        refused[key] = refused.get(key, 0) + 1
+                        if refused[key] >= 2:
+                            obs.text += (f"\n[this same {a.name} has now been refused {refused[key]} times: sending it again "
+                                         "cannot work, so do something different]")
+                        if refused[key] >= MAX_SAME_REFUSED:
+                            refused[key] = 0
+                            ctx.ev.emit("agent.model_switch", task=tid, **{"from": rep.model, "to": _next_model(ctx, rep.model)},
+                                        why=f"the same {a.name} was refused {MAX_SAME_REFUSED} times")
+                            pin = rep.model
                 if a.note:
                     obs.text += f"\n[note: {a.note}]"
             if not obs.ok:

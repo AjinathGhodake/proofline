@@ -61,6 +61,28 @@ def parse_action(text: str) -> Action:
     return Action(name, args, note)
 
 
+def first_action_end(text: str) -> int | None:
+    """Where the first complete action object ends, or None while it is still being written. Used to stop the stream
+    there: a model left to run on writes further actions and makes up their results."""
+    low = text.lower()
+    start = low.rfind("</think>") + len("</think>") if "</think>" in low else 0
+    if "<think>" in low[start:]:
+        return None
+    dec, i = json.JSONDecoder(strict=False), text.find("{", start)
+    while i >= 0:
+        try:
+            obj, end = dec.raw_decode(text, i)
+        except ValueError:
+            if re.match(r'\{\s*"action"', text[i:]):  # the action itself is unfinished: braces inside it are not actions
+                return None
+            end = i + 1
+        else:
+            if isinstance(obj, dict) and "action" in obj:
+                return end
+        i = text.find("{", end)
+    return None
+
+
 def _count_actions(text: str) -> int:
     """Top-level JSON objects with an "action" key (text inside a string value does not count)."""
     dec, n, i = json.JSONDecoder(strict=False), 0, text.find("{")
@@ -159,6 +181,18 @@ def _nearest(content: str, old: str) -> str:
     return _numbered(lines[lo:lo + max(8, n)], lo + 1)
 
 
+def _places(content: str, old: str, most: int = 6) -> str:
+    """Each place `old` occurs, with two lines before and after, so the next edit can copy a unique block."""
+    lines, out, at = content.splitlines(), [], content.find(old)
+    while at >= 0 and len(out) < most:
+        first = content.count("\n", 0, at)
+        last = first + old.rstrip("\n").count("\n")
+        lo = max(0, first - 2)
+        out.append(_numbered(lines[lo:last + 3][:12], lo + 1))
+        at = content.find(old, at + len(old))
+    return "\n  ...\n".join(out)
+
+
 def apply_edit_text(content: str, old: str, new: str, name: str = "the file") -> tuple[str | None, str]:
     """The edit action's text rule: 'old' matches exactly once (or only by whitespace drift). Returns (new content, "") or (None, error)."""
     if not isinstance(old, str) or not old.strip() or not isinstance(new, str):
@@ -167,7 +201,8 @@ def apply_edit_text(content: str, old: str, new: str, name: str = "the file") ->
         return None, "this edit changes nothing ('old' and 'new' are the same)"
     n = content.count(old)
     if n > 1:
-        return None, f"'old' matches {n} places in {name}; include more surrounding lines so it matches exactly one"
+        return None, (f"'old' matches {n} places in {name}; include more surrounding lines so it matches exactly one. "
+                      f"The places, with the lines around them:\n{_places(content, old)}")
     out = content.replace(old, new, 1) if n == 1 else None
     if n == 0 and _squash(old) in _squash(content):  # whitespace/indent drift only; a typo in 'old' is not guessed at
         out = fuzzy_replace(content, old, new)
