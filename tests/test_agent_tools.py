@@ -371,3 +371,13 @@ def test_extra_action_note_counts_actions_not_text():
     assert a.note == ""
     a = parse_action('{"action":"ls","dir":"a"}ok{"action":"ls","dir":"b"}{"action":"done"}')
     assert a.name == "ls" and "2 more" in a.note and "did not run" in a.note
+
+
+def test_edit_that_changes_nothing_is_refused(tb_red):
+    o = tb_red.run(Action("edit", {"path": "calc.py", "old": "def add", "new": "def add"}))
+    assert not o.ok and "changes nothing" in o.text
+
+
+def test_edit_shows_the_changed_lines(tb_red):
+    o = tb_red.run(Action("edit", {"path": "calc.py", "old": "def add", "new": "def sub(a, b):\n    return a - b\n\n\ndef add"}))
+    assert o.ok and "| def sub(a, b):" in o.text and "| def add" in o.text and o.text.startswith(o.header)

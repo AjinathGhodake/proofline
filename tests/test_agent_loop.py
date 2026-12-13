@@ -410,3 +410,22 @@ def test_history_keeps_only_the_action_that_ran(loop_env):
     said = [m["content"] for m in loop_env.transcript()["messages"] if m["role"] == "assistant"]
     assert json.loads(said[0]) == json.loads(first)
     assert "2 more" in loop_env.observations()[0]
+
+
+def test_interim_report_files_are_not_counted_against_the_next_task(loop_env):
+    """After a checkpoint the factory rewrites factory-logs/; when a previous run committed that folder, every next
+    task was refused for changing it (seen live: a finished task used up 60 steps)."""
+    logs = loop_env.repo / "factory-logs"
+    logs.mkdir()
+    (logs / "RUN_REPORT.md").write_text("old\n")
+    _git(loop_env.repo, "add", "-f", "factory-logs")
+    _git(loop_env.repo, "commit", "-qm", "report of an earlier run")
+    (logs / "RUN_REPORT.md").write_text("interim\n" * 2000)
+    (logs / "events.jsonl").write_text("{}\n")
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.ctx.git.head(), far_future()) == "passed"
+    files = _git(loop_env.repo, "show", "--name-only", "--format=", "HEAD").split()
+    assert files and not any(f.startswith("factory-logs") for f in files)
+    loop_env.ctx.git("add", "-f", "factory-logs")  # the final report still commits it
+    assert loop_env.ctx.git.commit_all("report", logs=True)
+    assert "factory-logs/events.jsonl" in _git(loop_env.repo, "show", "--name-only", "--format=", "HEAD").split()

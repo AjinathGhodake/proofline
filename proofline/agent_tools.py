@@ -163,6 +163,8 @@ def apply_edit_text(content: str, old: str, new: str, name: str = "the file") ->
     """The edit action's text rule: 'old' matches exactly once (or only by whitespace drift). Returns (new content, "") or (None, error)."""
     if not isinstance(old, str) or not old.strip() or not isinstance(new, str):
         return None, "'old' (non-empty text to replace) and 'new' are required"
+    if old == new:
+        return None, "this edit changes nothing ('old' and 'new' are the same)"
     n = content.count(old)
     if n > 1:
         return None, f"'old' matches {n} places in {name}; include more surrounding lines so it matches exactly one"
@@ -345,7 +347,13 @@ class Toolbox:
         out, why = apply_edit_text(content, old, new, p)
         if out is None:
             return self._bad(why)
-        return self._save(p, out, "edit")
+        o = self._save(p, out, "edit")
+        a, b = content.splitlines(), out.splitlines()  # show the result, so the next edit starts from the real text
+        i = next((k for k, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+        j = next((k for k, (x, y) in enumerate(zip(a[::-1], b[::-1])) if x != y), 0)
+        first, last = max(0, i - 3), min(len(b), max(i + 1, len(b) - j) + 3, i + 60)
+        o.text += "\n" + _numbered(b[first:last], first + 1)
+        return o
 
     @staticmethod
     def _nearest(content: str, old: str) -> str:

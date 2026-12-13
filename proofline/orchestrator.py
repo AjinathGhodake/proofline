@@ -838,7 +838,7 @@ def phase_report(ctx: Ctx, watcher=None):
     try:
         ctx.git.clear_lock()
         ctx.git("add", "-f", "factory-logs")
-        ctx.git.commit_all(f"proofline: run report and evidence (verdict {r['verdict']}, {r['tasks_done']}/{r['tasks_total']} tasks)")
+        ctx.git.commit_all(f"proofline: run report and evidence (verdict {r['verdict']}, {r['tasks_done']}/{r['tasks_total']} tasks)", logs=True)
     except Exception as e:  # the report files still exist on disk even if the commit fails
         print(f"evidence commit FAILED: {e}", flush=True)
     if ctx.cfg["run"]["push"]:
