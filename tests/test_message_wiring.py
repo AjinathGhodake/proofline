@@ -211,10 +211,12 @@ def test_retry_on_failed_task_requeues_with_guidance(orch_env):
     assert t["status"] == "pending" and t["guidance"] == ["mock the clock"] and t["human_retries"] == 1
 
 
-def test_retry_on_passed_task_is_refused(orch_env):
-    apply_message(orch_env.ctx, routed("task_command", "retry", ["T01"]))
-    assert task(orch_env, "T01")["status"] == "passed"
-    assert "T01 already passed, so I didn't retry it." in orch_env.events("human.reply")[-1]["text"]
+def test_retry_on_passed_task_reopens_it_with_the_complaint(orch_env):
+    apply_message(orch_env.ctx, routed("task_command", "retry", ["T01"], guidance="it deleted the port calls"))
+    t = task(orch_env, "T01")
+    assert t["status"] == "pending" and t["guidance"] == ["it deleted the port calls"]
+    assert "passed its tests" in t["retry_context"] and "it deleted the port calls" in t["retry_context"]
+    assert not orch_env.events("human.reply")
 
 
 def test_skip_marks_task_skipped_with_note(orch_env):

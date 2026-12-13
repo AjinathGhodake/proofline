@@ -481,7 +481,14 @@ def apply_message(ctx, cr: dict) -> None:
     elif kind == "task_command" and cmd in messages.COMMANDS:
         for tid in targets:
             t = by_id[tid]
-            if t.get("status") in DONE_STATES:
+            if cmd == "retry" and t.get("status") in DONE_STATES:  # green tests, but a person says the result is wrong
+                requeue_for_retry(t, guidance=guidance)
+                t["retry_context"] = (f"This task passed its tests and was committed, but a person says the result is wrong: "
+                                      f"{guidance[:900]} Read the current code. First extend the acceptance test so it fails "
+                                      "because of that problem, then fix the code. `git log -p -2 -- path/to/file` shows code that was deleted.")
+                ctx.ev.emit("task.retry", task=tid, retry=t.get("retries", 0), why="a person says the result is wrong", via="message")
+                outcomes.append(f"{tid} had passed: queued again to fix what you reported")
+            elif t.get("status") in DONE_STATES:
                 text = (f"{tid} already passed, so I didn't {cmd} it. "
                         "If the behaviour should change, send it as a change to the story.")
                 messages.reply(ctx, text, cr.get("text", ""))
