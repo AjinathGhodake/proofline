@@ -152,3 +152,38 @@ def test_helper_imported_as_js_is_found_as_ts(tmp_path):
     _write(tmp_path, "api/test/auth.test.ts", 'import { useApp } from "./helpers.js"\n')
     _git(tmp_path)
     assert nearest_test(Ctx(tmp_path), "api/src/app.ts") == ("api/test/auth.test.ts", ["api/test/helpers.ts"])
+
+
+def test_project_docs_reach_the_agent_and_respect_the_cap(tmp_path):
+    from proofline.agent_context import project_docs
+    _write(tmp_path, "README.md", "Read docs/ first.\n")
+    _write(tmp_path, "docs/domain.md", "Net revenue = freight - cleaning.\n" + "x" * 3000)
+    _write(tmp_path, "calc.py", "a = 1\n")
+    _git(tmp_path)
+    c = Ctx(tmp_path)
+    c.cfg["context"] = dict(DEFAULTS["context"])
+    t = {"id": "T01", "title": "x", "steps": "y", "req_ids": ["R1"], "files": ["calc.py"], "new_files": []}
+    assert "Net revenue = freight - cleaning." in opening_message(c, t, "tests/test_x.py")
+    c.cfg["context"]["docs_max_chars"] = 500
+    assert "[cut: read docs/domain.md for the rest]" in project_docs(c) and len(project_docs(c)) < 700
+
+
+def test_compaction_moves_in_blocks_so_the_prompt_start_is_stable():
+    def conv(n):
+        return [{"role": "system", "content": "s"}, {"role": "user", "content": "o"}] + [
+            {"role": "assistant" if i % 2 == 0 else "user", "content": f"[h{i}]\n" + "x" * 4000} for i in range(n)]
+    a, b = compact(conv(40), 28000), compact(conv(42), 28000)
+    stubs = lambda ms: [i for i, m in enumerate(ms) if m["content"].endswith("again]")]  # noqa: E731
+    assert stubs(a) and stubs(a) == stubs(b)
+
+
+def test_old_file_rewrites_are_shortened_too():
+    import json
+    big = json.dumps({"action": "write", "path": "a.ts", "content": "y" * 8000})
+    msgs = [{"role": "system", "content": "s"}, {"role": "user", "content": "o"}]
+    for i in range(20):
+        msgs += [{"role": "assistant", "content": big}, {"role": "user", "content": f"[write a.ts {i}]"}]
+    out = compact(msgs, 10000)
+    assert sum(len(m["content"]) for m in out) // 4 <= 10000
+    old = json.loads(out[2]["content"])
+    assert old["path"] == "a.ts" and "left out" in old["content"] and out[-2]["content"] == big

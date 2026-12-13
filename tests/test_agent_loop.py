@@ -453,3 +453,80 @@ def test_done_is_refused_when_existing_code_was_thrown_away(loop_env):
     assert run_agent(loop_env.ctx, loop_env.t, base, far_future()) == "passed"
     assert "done refused: incomplete" in loop_env.observations()[3] and "existing lines were deleted" in loop_env.observations()[3]
     assert "value_29" in (loop_env.repo / "calc.py").read_text()
+
+
+# ---------------------------------------------------------------- independent review, core tasks
+
+def reviewed(loop_env, *verdicts):
+    """roles.review is set: the fake model answers review calls from `verdicts`, the rest from the script."""
+    loop_env.ctx.cfg["models"]["roles"] = {"edit": ["a/m", "b/m"], "review": ["b/m"]}
+    plain, left, asked = loop_env.ctx.llm.chat, list(verdicts), []
+
+    def chat(role, messages, **kw):
+        if role != "review":
+            return plain(role, messages, **kw)
+        asked.append(messages[-1]["content"])
+        return Reply(text=left.pop(0), model="b/m", latency=0.0, prompt_tokens=1, completion_tokens=1, finish_reason="stop")
+    loop_env.ctx.llm.chat = chat
+    return asked
+
+
+OK = '{"verdict": "accept", "problems": []}'
+NO = '{"verdict": "reject", "problems": [{"kind": "fake", "file": "calc.py", "problem": "always 0", "fix": "subtract"}]}'
+
+
+def test_reviewer_objection_goes_back_to_the_agent(loop_env):
+    (loop_env.repo / "README.md").write_text("Subtraction must be exact.\n")
+    asked = reviewed(loop_env, NO, OK)
+    loop_env.script(happy() + [done()])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert "done refused: review" in loop_env.observations()[4] and "always 0" in loop_env.observations()[4]
+    assert "Subtraction must be exact." in asked[0] and "def subtract" in asked[0] and "subtract(3, 1) is 2" in asked[0]
+    assert [e["ok"] for e in loop_env.events("review.done")] == [False, True]
+
+
+def test_an_objection_that_stays_is_put_on_record(loop_env):
+    reviewed(loop_env, NO, NO, NO)
+    loop_env.script(happy() + [done(), done()])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert "still objects" in loop_env.ctx.state["limitations"][0] and any("always 0" in n for n in loop_env.t["notes"])
+
+
+def test_an_unusable_reviewer_does_not_block_work(loop_env):
+    reviewed(loop_env, "hm", "hm")
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert loop_env.events("review.skipped")
+
+
+def test_a_test_that_is_green_at_once_is_reviewed_before_it_is_committed(loop_env):
+    reviewed(loop_env, NO, OK)
+    loop_env.script([write_test_action(ADD_TEST), run_test(), done(), done()])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "already-satisfied"
+    assert "done refused: review" in loop_env.observations()[2]
+
+
+def test_core_task_starts_on_the_review_model(loop_env):
+    reviewed(loop_env, OK)
+    loop_env.t["core"] = True
+    loop_env.ctx.llm.models_for = lambda role: ["b/m", "a/m"] if role == "review" else ["a/m", "b/m"]
+    loop_env.script(happy())
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    assert loop_env.calls[0]["start_after"] == "a/m"  # the next one is b/m
+
+
+def test_new_type_errors_are_refused_and_old_ones_are_not(loop_env):
+    old = "src/a.ts(3,1): error TS1: old one"
+    (loop_env.repo / "types.txt").write_text(old + "\n")
+    _git(loop_env.repo, "add", "-A")
+    _git(loop_env.repo, "commit", "-qm", "types")
+    ctx = loop_env.ctx
+    ctx.tc["typecheck"] = "cat types.txt; exit 2"
+    ctx.state["type_baseline"] = {k: len(v) for k, v in gates.type_errors(ctx).items()}
+    assert gates.new_type_errors(ctx) == []
+    (loop_env.repo / "types.txt").write_text("src/a.ts(9,1): error TS1: old one\napps/api typecheck: src/b.ts(2,5): error TS2: new one\n")
+    assert gates.new_type_errors(ctx) == ["src/b.ts:2: TS2: new one"]  # the old one only moved
+    base = ctx.git.head()
+    loop_env.script(happy() + [write_test_action(SUB_TEST), act(action="stuck", reason="x")])
+    assert run_agent(ctx, loop_env.t, base, far_future()) == "blocked"
+    assert "done refused: type errors" in loop_env.observations()[4] and "new one" in loop_env.observations()[4]

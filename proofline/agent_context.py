@@ -1,6 +1,7 @@
 """Context for the per-task agent loop: the opening message, the nearest existing test with its helpers, compaction."""
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -8,6 +9,7 @@ from .spec import prompt
 from .toolchain import is_test_path, test_one_cmd
 
 STUB = "[elided; repeat the action if you need it again]"
+SAVED = "[old text left out here:"
 MAX_HELPERS = 3
 _TEST_NAME = re.compile(r"(\.(test|spec)\.[cm]?[jt]sx?$)|(^test_[^/]*\.py$)|(_test\.(py|go)$)|(Tests?\.(java|kt|cs)$)")
 _IMPORT = re.compile(r"""(?:\bfrom\s+|\bimport\s+|\brequire\(\s*|\bimport\(\s*)['"]([^'"]+)['"]""")
@@ -96,6 +98,24 @@ def _read(ctx, rel: str, cap: int) -> str:
         return ""
 
 
+def project_docs(ctx) -> str:
+    """The project's own docs (context.docs_globs), whole files while they fit in context.docs_max_chars."""
+    c = ctx.cfg.get("context") or {}
+    left, out, seen = int(c.get("docs_max_chars") or 24000), [], set()
+    for g in c.get("docs_globs") or []:
+        for f in sorted(Path(ctx.root).glob(g)):
+            rel = str(f.relative_to(ctx.root))
+            if rel in seen or not f.is_file() or left < 200:
+                continue
+            seen.add(rel)
+            text = _read(ctx, rel, 10 ** 6)
+            if len(text) > left:
+                text = text[:left] + f"\n[cut: read {rel} for the rest]"
+            left -= len(text)
+            out.append(f"### {rel}\n{text.strip()}")
+    return "\n\n".join(out) or "(none)"
+
+
 def opening_message(ctx, t: dict, test_file: str) -> str:
     from .orchestrator import clarifications
     from .repo import repo_map
@@ -113,7 +133,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
     help_txt = "\n".join(f"### {h}\n```\n{_read(ctx, h, 1500)}\n```" for h in helpers) or "(none)"
     reqs = "\n".join(f"{r['id']}: {r['text']}\n" + "\n".join(f"  - {a}" for a in r.get("acceptance", []))
                      for r in _reqs_for(ctx, t)[:3])
-    rules = "".join(x for x in (agent_rules(ctx, files, task_text), component_docs(ctx, files, task_text)) if x)
+    rules = agent_rules(ctx, files, task_text) or component_docs(ctx, files, task_text)  # the first includes the second
     notes = list(dict.fromkeys(list(t.get("guidance") or []) + list(ctx.state.get("guidance_all") or [])))
     guidance = ("\nGUIDANCE FROM EARLIER RUNS AND THE HUMAN:\n" + "\n".join(f"- {g}" for g in notes) + "\n") if notes else ""
     guidance += clarifications(ctx)
@@ -129,8 +149,20 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                   new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                              if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
-                  helpers=help_txt, repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
+                  helpers=help_txt, docs=project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
                   guidance=guidance, history=history)
+
+
+def _short_action(text: str) -> str:
+    """An old action without the long file text it carried: the file itself holds that now."""
+    if len(text) < 1200:
+        return text
+    try:
+        obj = json.loads(text)
+    except ValueError:
+        return text[:600] + " " + STUB
+    return json.dumps({k: f"{SAVED} {len(v)} characters]" if isinstance(v, str) and len(v) > 300 else v
+                       for k, v in obj.items()}, ensure_ascii=False) if isinstance(obj, dict) else text
 
 
 def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6) -> list[dict]:
@@ -139,10 +171,13 @@ def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6) -> lis
     out = [dict(m) for m in messages]
     size = lambda: sum(len(m["content"]) for m in out) // 4  # noqa: E731
     for i in range(2, max(2, len(out) - keep_last)):
-        if size() <= budget_tokens:
-            break
+        if size() <= budget_tokens and (i - 2) % 12 == 0:  # in blocks, so the start of the prompt stays the same for
+            break                                          # several calls and the provider's cache can be used
         m = out[i]
-        if m["role"] != "user" or m["content"].endswith(STUB):
+        if m["role"] == "assistant":
+            out[i] = {**m, "content": _short_action(m["content"])}
+            continue
+        if m["content"].endswith(STUB):
             continue
         out[i] = {**m, "content": f"{m['content'].splitlines()[0] if m['content'] else ''} {STUB}"}
     return out

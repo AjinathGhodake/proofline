@@ -363,6 +363,8 @@ class Toolbox:
             return err
         if not isinstance(args.get("content"), str):
             return self._bad("'content' (the whole file text) is required")
+        if "[old text left out here:" in args["content"]:  # copied from a shortened earlier action (agent_context.SAVED)
+            return self._bad("'content' holds a marker for text that was left out of the conversation; read the file and send real text")
         return self._gate_write(p) or self._save(p, args["content"], "write")
 
     def _edit(self, args: dict) -> Observation:
@@ -372,6 +374,8 @@ class Toolbox:
         old, new = args.get("old"), args.get("new")
         if not isinstance(old, str) or not old.strip() or not isinstance(new, str):
             return self._bad("'old' (non-empty text to replace) and 'new' are required")
+        if "[old text left out here:" in new:
+            return self._bad("'new' holds a marker for text that was left out of the conversation; read the file and send real text")
         refused = self._gate_write(p)
         if refused:
             return refused

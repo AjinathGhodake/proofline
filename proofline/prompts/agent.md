@@ -33,6 +33,9 @@ RULES:
 $rules
 $guidance
 $history
+PROJECT DOCS (the rules of the business and the API; follow them exactly):
+$docs
+
 NEAREST EXISTING TEST (copy its structure and imports):
 $example_test
 

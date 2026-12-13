@@ -241,6 +241,28 @@ def _text(ctx, rel: str) -> str:
         return ""
 
 
+TYPE_ERROR = re.compile(r"([\w@./\[\]$-]+\.[cm]?[jt]sx?)(?:\((\d+),\d+\)|:(\d+):\d+)(?::| -) error (TS\d+): (.*)")
+
+
+def type_errors(ctx) -> dict[str, list[str]] | None:
+    """The project's own type check: {error without its line number: [places]}. None when there is none or it did not run."""
+    cmd = ctx.tc.get("typecheck")
+    if not cmd:
+        return None
+    r = ctx.sh(cmd, 300)
+    out: dict[str, list[str]] = {}
+    for f, a, b, code, msg in TYPE_ERROR.findall(re.sub(r"\x1b\[[0-9;]*m", "", r.out)):
+        out.setdefault(f"{f} {code} {msg.strip()[:200]}", []).append(f"{f}:{a or b}: {code}: {msg.strip()[:300]}")
+    return None if r.code != 0 and not out else out
+
+
+def new_type_errors(ctx) -> list[str]:
+    before = ctx.state.get("type_baseline")
+    if before is None:
+        return []
+    return [p for k, places in (type_errors(ctx) or {}).items() for p in places[int(before.get(k, 0)):]]
+
+
 def lint(ctx, paths: list[str]) -> tuple[bool, str]:
     tpl = ctx.tc.get("lint") or ""
     files = [p for p in paths if (Path(ctx.root) / p).exists()]

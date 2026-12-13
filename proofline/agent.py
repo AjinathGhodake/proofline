@@ -6,14 +6,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import gates
-from .agent_context import compact, opening_message
+from .agent_context import _helpers, _package_dir, _read, compact, opening_message, project_docs
 from .agent_tools import Observation, Toolbox, first_action_end, parse_action
 from .llm import DeadlineHit, LLMError
 from .protocol import ParseError
-from .spec import system
+from .spec import Invalid, ask_json, prompt, system
 from .toolchain import is_test_path
 from .util import trim_output, write_json
-from .worker import TEST_CASE, TaskTimeout, _check_time, _finish, _green, _restore, commit_message, env_hint, guess_test_file
+from .worker import TEST_CASE, TaskTimeout, _check_time, _finish, _green, _reqs_for, _restore, commit_message, env_hint, guess_test_file
 
 MAX_INVALID = 3
 MAX_SAME_REFUSED = 3  # the same refused edit/write/run this many times: another model takes over
@@ -53,6 +53,9 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
     hollow = gates.hollow(ctx, t, base)
     if hollow:
         return _fail("incomplete", "the change is not a finished, working feature:\n" + "\n".join(hollow[:10]))
+    types = gates.new_type_errors(ctx)
+    if types:
+        return _fail("type errors", "your change adds type errors (the project's own type check):\n" + "\n".join(types[:12]))
     for p, old in tb.red_snapshot.items():
         f = Path(ctx.root) / p
         now = f.read_text(encoding="utf-8", errors="replace") if f.exists() else ""
@@ -82,6 +85,51 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
             return _fail("lint", "lint failed:\n" + lint_out[-2000:])
         t.setdefault("notes", []).append("lint warnings (non-blocking)")
     return GateResult(True, "", "", gates.summarize(full or test_res or {"skipped_run": True}), full is not None)
+
+
+def review(ctx, t: dict, base: str, test_file: str) -> list[str]:
+    """Another model reads the change against the requirement and the project's docs. Returns what must be fixed."""
+    root = Path(ctx.root)
+    changed = [p for s, p in ctx.git.name_status(base) if s != "D"]
+    imported = [h for p in changed for h in _helpers(ctx, p, _package_dir(root, p))]
+    near = list(dict.fromkeys(changed + imported + [f for f in t.get("files") or []]))[:12]
+    reqs = "\n".join(f"{r['id']}: {r['text']}\n" + "\n".join(f"  - {a}" for a in r.get("acceptance", [])) for r in _reqs_for(ctx, t))
+    later = "; ".join(x["title"] for x in ctx.state.get("tasks", []) if x.get("status") == "pending") or "(none)"
+    user = prompt("review", task=t.get("title", ""), steps=t.get("steps", ""), requirements=reqs, later=later,
+                  docs=project_docs(ctx), diff=ctx.git.diff(base, unified=3)[:24000],
+                  sources="\n".join(f"### {p}\n```\n{_read(ctx, p, 9000)}\n```" for p in near))
+
+    def valid(obj):
+        if str(obj.get("verdict")).lower() not in ("accept", "reject"):
+            raise Invalid('"verdict" must be "accept" or "reject"')
+        bad = [p for p in obj.get("problems") or [] if isinstance(p, dict) and p.get("problem")]
+        if str(obj["verdict"]).lower() == "accept":
+            return []
+        if not bad:
+            raise Invalid('a "reject" needs at least one problem')
+        return [f"[{p.get('kind', '')}] {p.get('file', '')}: {p['problem']} Fix: {p.get('fix', '')}"[:700] for p in bad[:6]]
+    return ask_json(ctx, "review", user, valid, f"{t['id']}-review", tries=2)
+
+
+def _review_gate(ctx, t: dict, base: str, test_file: str, st: dict) -> GateResult | None:
+    """None = go on and commit. An unusable reviewer never blocks work; an objection that stays is put on record."""
+    limit = int(ctx.cfg["tasks"].get("review_rounds") or 0)
+    if not limit or not (ctx.cfg["models"].get("roles") or {}).get("review"):
+        return None
+    try:
+        problems = review(ctx, t, base, test_file)
+    except (Invalid, LLMError) as e:
+        ctx.ev.emit("review.skipped", task=t["id"], error=str(e)[:300])
+        return None
+    st["reviews"] = st.get("reviews", 0) + 1
+    ctx.ev.emit("review.done", task=t["id"], round=st["reviews"], ok=not problems, problems=problems)
+    if not problems:
+        return None
+    if st["reviews"] >= limit:
+        t.setdefault("notes", []).append("the reviewer still objects: " + " | ".join(problems)[:600])
+        ctx.state.setdefault("limitations", []).append(f"{t['id']}: the reviewer still objects: " + " | ".join(problems)[:400])
+        return None
+    return _fail("review", "an independent reviewer found that this does not really work yet:\n- " + "\n- ".join(problems))
 
 
 def _already_satisfied(ctx, t: dict, base: str, test_file: str) -> tuple[str, GateResult]:
@@ -140,7 +188,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     tid, attempt_no = t["id"], t.get("attempt_no", 1)
     tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
     max_steps = int(tcfg.get("max_steps", 30))
-    budget = int(int(mcfg["context_tokens"]) * 0.8) - int(mcfg["max_tokens"])
+    budget = min(int(int(mcfg["context_tokens"]) * 0.8) - int(mcfg["max_tokens"]), int(tcfg.get("context_tokens") or 10 ** 9))
     test_file = guess_test_file(ctx, t, t["files"])
     t["test_file"] = test_file
     existed = (Path(ctx.root) / test_file).exists()
@@ -148,6 +196,10 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     tb = Toolbox(ctx, t, base, test_file)
     messages = [system(), {"role": "user", "content": opening_message(ctx, t, test_file)}]
     tpath = Path(ctx.run_dir) / "transcripts" / f"{tid}-a{attempt_no}-loop.json"
+    if t.get("core") and not t.get("start_after") and hasattr(ctx.llm, "models_for"):  # the central rules: the review model
+        strong, refs = list(ctx.llm.models_for("review"))[:1], list(ctx.llm.models_for("edit"))
+        if strong and strong[0] in refs[1:]:
+            t["start_after"] = refs[refs.index(strong[0]) - 1]
     pin = t.get("start_after")  # kept until the attempt ends, so a resume after a crash starts on the same model
     models: list[str] = []
     st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False}
@@ -234,13 +286,19 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                     return end("blocked", f"agent stuck: {reason}")
                 if a.name == "done":
                     if tb.already_green and not [c for c in tb.changed if c != test_file]:
-                        sha, g = _already_satisfied(ctx, t, base, test_file)
+                        ctx.beat(f"{tid} review")
+                        sha, g = "", _review_gate(ctx, t, base, test_file, st)  # a weak test is green at once too
+                        if g is None:
+                            sha, g = _already_satisfied(ctx, t, base, test_file)
                         if g.ok:
                             logged(rep, action, args, True, 0)
                             return commit_done(sha, g, "already-satisfied",
                                                "behaviour already present; acceptance test added")
                     else:
                         g = check_gates(ctx, t, base, tb)
+                        if g.ok:
+                            ctx.beat(f"{tid} review")
+                            g = _review_gate(ctx, t, base, test_file, st) or g
                         if g.ok:
                             sha = ctx.git.commit_all(commit_message(t, g.summary))
                             if sha:

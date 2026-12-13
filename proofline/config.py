@@ -75,6 +75,9 @@ DEFAULTS = {
         "max_lost_lines": 20,       # agent worker: a task that shrinks an existing source file by this much is refused
         "whole_file_max_lines": 150,
         "worker": "agent",          # agent (one JSON action per turn, gates on done) | pipeline (the older fixed ladder)
+        "context_tokens": 40000,    # agent worker: older tool results are dropped from the conversation above this size
+        "review_rounds": 3,         # agent worker: an independent model (roles.review) must accept the change; at most this
+                                    # many reviews per attempt, then it passes with the objection on record. 0 = off
         "max_steps": 30,            # agent worker: model turns per task attempt
         "agent_commands": ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
                            "python -m py_compile"],   # extra command prefixes the agent's `run` action may use
@@ -108,6 +111,9 @@ DEFAULTS = {
         "journey_rounds": 3,        # at most this many such tasks
     },
     "context": {
+        # the project's own docs, read by the planner, the agent and the reviewer
+        "docs_globs": ["README.md", "README.rst", "docs/*.md", "docs/*.rst"],
+        "docs_max_chars": 24000,
         # project rules for agents shipped inside dependencies (llms.txt). Added to every UI edit prompt.
         "rules_globs": ["node_modules/@*/*/agents/llms.txt", "node_modules/*/agents/llms.txt",
                         "*/*/node_modules/@*/*/agents/llms.txt", "*/*/node_modules/*/agents/llms.txt",

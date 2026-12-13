@@ -3,6 +3,9 @@ Plan the work to implement these requirements in the existing codebase.
 REQUIREMENTS:
 $requirements
 $extra
+PROJECT DOCS (the rules of the business and the API; the plan must follow them):
+$docs
+
 CODEBASE MAP (path: symbols):
 $map
 
@@ -17,7 +20,9 @@ Rules:
 - If existing code only chooses, checks or displays something (for example picks the best of the options it is given), a task must build what it needs from the real records.
 - The task that adds a component or an endpoint's caller must also connect it: list the existing page in "files".
 - Never plan to replace an existing page or section, only to add to it.
+- Put the business rules and formulas from the docs that a task needs into its "steps" (name each one), so whoever builds it cannot miss them.
+- Set "core": true on the one to three tasks that hold the central algorithm or the safety and money rules; a stronger model builds those.
 - Order tasks so a task only depends on earlier ones ("depends_on" lists earlier task numbers). At most $max_tasks tasks.
 
 Reply with ONLY this JSON, nothing else:
-{"tasks":[{"title":"...","requirements":["R1"],"files":["path"],"new_files":[],"test_file":"path","steps":"...","depends_on":[]}]}
+{"tasks":[{"title":"...","requirements":["R1"],"files":["path"],"new_files":[],"test_file":"path","steps":"...","core":false,"depends_on":[]}]}

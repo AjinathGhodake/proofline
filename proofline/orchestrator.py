@@ -11,6 +11,7 @@ import time
 from pathlib import Path
 
 from . import gates
+from .agent_context import project_docs
 from .config import hard_stop_ts
 from .cr import CRWatcher, sha_short
 from .evidence import Evidence
@@ -266,15 +267,17 @@ def phase_baseline(ctx: Ctx, watcher):
     write_json(ctx.run_dir / "baseline.json", base | {"output_tail": trim_output(r1.get("output", ""), 4000)})
     ctx.ev.emit("baseline.done", result=gates.summarize(r1), pre_existing_failures=len(failing), flaky=len(flaky),
                 seconds=r1.get("duration"), test_mode=st["test_mode"], lang=tc.get("lang"), framework=tc.get("framework"))
+    types = gates.type_errors(ctx)
+    if types is not None:
+        st["type_baseline"] = {k: len(v) for k, v in types.items()}
+        ctx.ev.emit("baseline.types", errors=sum(len(v) for v in types.values()), cmd=tc["typecheck"])
     st["phase"] = "spec"
     ctx.save()
 
 
 def _overview(ctx: Ctx) -> str:
-    readme = next((p for p in ("README.md", "README.rst", "README.txt", "readme.md") if (ctx.root / p).exists()), None)
-    head = (ctx.root / readme).read_text(encoding="utf-8", errors="replace")[:1500] if readme else ""
     files = ctx.files()
-    return (f"README:\n{head}\n\n" if head else "") + "FILES:\n" + repo_map(ctx.root, files, is_test_path, 5000)
+    return f"PROJECT DOCS:\n{project_docs(ctx)}\n\nFILES:\n" + repo_map(ctx.root, files, is_test_path, 5000)
 
 
 def phase_spec(ctx: Ctx, watcher):
@@ -551,7 +554,7 @@ def _plan(ctx: Ctx, reqs, extra="", max_tasks=None) -> list[dict]:
     files = ctx.files()
     tests = [f for f in files if is_test_path(f)]
     rmap = repo_map(ctx.root, files, is_test_path, 12000)
-    return plan_tasks(ctx, reqs, files, rmap, tests, extra=extra + clarifications(ctx),
+    return plan_tasks(ctx, reqs, files, rmap, tests, extra=extra + clarifications(ctx), docs=project_docs(ctx),
                       max_tasks=max_tasks or int(ctx.cfg["tasks"]["max_tasks"]))
 
 

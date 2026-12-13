@@ -199,7 +199,7 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
 # ------------------------------------------------------------------ planning
 
 def plan_tasks(ctx, reqs: list[dict], files: list[str], repo_map: str, test_examples: list[str],
-               extra: str = "", max_tasks: int = 12) -> list[dict]:
+               extra: str = "", max_tasks: int = 12, docs: str = "(none)") -> list[dict]:
     existing = set(files)
     req_ids = {r["id"] for r in reqs}
 
@@ -244,10 +244,11 @@ def plan_tasks(ctx, reqs: list[dict], files: list[str], repo_map: str, test_exam
             tf = str(t.get("test_file") or "").strip()
             deps = [int(d) for d in (t.get("depends_on") or []) if str(d).isdigit() and 0 < int(d) < i]
             out.append({"title": title, "req_ids": rids, "files": fs[:4], "new_files": new[:3],
-                        "test_file": resolve(tf) or tf, "steps": str(t.get("steps") or title)[:800], "deps": deps})
+                        "test_file": resolve(tf) or tf, "steps": str(t.get("steps") or title)[:1500], "deps": deps,
+                        **({"core": True} if t.get("core") is True else {})})
         return out
 
-    user = prompt("plan", requirements=render_reqs(reqs), extra=extra, map=repo_map,
+    user = prompt("plan", requirements=render_reqs(reqs), extra=extra, map=repo_map, docs=docs,
                   framework=ctx.tc.get("framework"), test_examples=", ".join(test_examples[:8]) or "(none)",
                   max_tasks=max_tasks)
     try:
