@@ -63,7 +63,8 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
     interventions = [e for e in events if e["kind"] in ("human.intervention", "human.answer")]
     restarts = [e for e in events if e["kind"] == "supervisor.restart"]
     reg = fin.get("regressions", [])
-    if fin and not reg and len(done) == len(live) and all(c.get("status") == "applied" for c in crs):
+    journey_ok = not ((ctx_like.cfg.get("browser") or {}).get("journey")) or bool((st.get("journey") or {}).get("ok"))
+    if fin and not reg and journey_ok and len(done) == len(live) and all(c.get("status") == "applied" for c in crs):
         verdict = "PASS"
     elif done:
         verdict = "PARTIAL"

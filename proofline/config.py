@@ -103,6 +103,9 @@ DEFAULTS = {
         "max_pages": 8,
         "login": None,              # {path: /login, fields: {"input[name=email]": "$APP_USER"}, submit: "button[type=submit]"}
         "ready_timeout_s": 120,
+        "journey": None,            # a Playwright script (Python, journey(t)) that uses the app as its user would; the run is
+                                    # not PASS until it works, and each failure becomes a new task
+        "journey_rounds": 3,        # at most this many such tasks
     },
     "context": {
         # project rules for agents shipped inside dependencies (llms.txt). Added to every UI edit prompt.

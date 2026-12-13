@@ -31,7 +31,7 @@ cp factory.example.yaml factory.yaml   # then edit repo, brief, models
 | checkpoint | Each verified green commit is tagged `proofline/cp-N` and pushed, and an interim report is written | no |
 | change request | Polled every few seconds, applied between tasks. The requirements are diffed (v1 to v2); affected tasks go stale and new tasks jump the queue | yes, schema-checked |
 | ask | Optional: after the spec, asks a person to confirm its assumptions (`proofline answer`), else decides on purpose and writes it down | no |
-| final | Full suite against the baseline, one repair round, otherwise revert to the last green tag. Tagged `proofline/final`. Then a browser check: start the app, click through it in headless Chromium, screenshots, console errors, failed requests | maybe 1 |
+| final | Full suite against the baseline, one repair round, otherwise revert to the last green tag. Tagged `proofline/final`. Then a browser check: start the app, click through it in headless Chromium, screenshots, console errors, failed requests. With `browser.journey` set (a Playwright script you own, e.g. `journeys/tankwise_autoplan.py`), the app is also used as its user would when the task queue empties: each failure becomes a new task, and the verdict is not PASS until it works | maybe 1 |
 | report | `FACTORY.md` (how it worked, how it checked itself, decisions, where it got stuck), a README section for the feature, and `factory-logs/` committed: `RUN_REPORT.html`, `RUN_REPORT.md`, `report.json`, hash-chained `events.jsonl`, `llm_calls.jsonl`, every prompt and reply in `transcripts/`, `spec/`, `manifest.json`, `verify.sh`. Then `done` is sent to the scoreboard | no |
 
 **Change requests** come in from any of these, all polled:

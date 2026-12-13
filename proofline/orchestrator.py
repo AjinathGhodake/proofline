@@ -758,6 +758,8 @@ def phase_tasks(ctx: Ctx, watcher):
             continue
         if t is None:
             checkpoint(ctx)
+            if journey_task(ctx):
+                continue
             applied = sum(1 for c in st["crs"] if c.get("status") == "applied")
             if ctx.cfg["cr"]["wait_for_cr"] and applied < int(ctx.cfg["cr"]["expect_count"]):
                 if not waiting_logged:
@@ -782,6 +784,53 @@ def phase_tasks(ctx: Ctx, watcher):
         ctx.save()
     st["phase"] = "final"
     ctx.save()
+
+
+def check_journey(ctx: Ctx) -> dict | None:
+    """Use the finished app as its user would (browser.journey), once per commit. None when no journey is configured."""
+    st = ctx.state
+    if not (ctx.cfg.get("browser") or {}).get("journey"):
+        return None
+    sha = ctx.git.head()
+    if (st.get("journey") or {}).get("sha") != sha:
+        ctx.beat("user journey in the browser")
+        r = browser.journey(ctx.cfg, ctx.root, ctx.run_dir / "journey")
+        st["journey"] = {**r, "sha": sha, "rounds": (st.get("journey") or {}).get("rounds", 0)}
+        ctx.save()
+        ctx.ev.emit("journey.check", ok=r["ok"], passed=sum(c["ok"] for c in r["checks"]), checks=len(r["checks"]),
+                    problems=r["problems"][:10], skipped=r["skipped"])
+    return st["journey"]
+
+
+def journey_task(ctx: Ctx) -> bool:
+    """The queue is empty: if the user journey fails, queue a task to fix it. True when a task was added."""
+    st = ctx.state
+    j = check_journey(ctx)
+    if not j or j["ok"] or j["skipped"] or j["rounds"] >= int(ctx.cfg["browser"].get("journey_rounds", 3)):
+        return False
+    if time.time() > ctx.stop_new_at() - 120:
+        return False
+    changed = [p for s, p in ctx.git.name_status(st["start_sha"]) if s != "D" and not is_test_path(p)
+               and p.endswith(gates.CODE_EXT)]
+    live = [r["id"] for r in st["requirements"] if r.get("status") != "removed"]
+    said = "\n".join(f"- {x}" for x in j["problems"][:4])
+    calls = "\n".join(f"- {x}" for x in list(dict.fromkeys(j["api_errors"]))[:4])
+    t = _assign_ids(ctx, [{
+        "title": "Make the feature work for a real user in the running app", "req_ids": live, "files": changed[:8],
+        "new_files": [], "test_file": "", "deps": [],
+        "steps": "The unit tests pass, but a person using the running app in a browser hits these problems:\n" + said
+                 + (f"\nFailed requests seen in the browser:\n{calls}" if calls else "")
+                 + "\nFind the real cause by reading the code from the page to the endpoint to the service, and the project's "
+                   "docs. Your test must use real records and the real response shape, and fail because of the first problem."}])[0]
+    edit = ctx.llm.models_for("edit") if hasattr(ctx.llm, "models_for") else []
+    if len(edit) > 1:  # the first model built what does not work: let the next one look at it
+        t["start_after"] = edit[0]
+    j["rounds"] += 1
+    st["tasks"].append(t)
+    write_json(ctx.run_dir / "spec" / "tasks.json", st["tasks"])
+    ctx.save()
+    ctx.ev.emit("journey.task", task=t["id"], round=j["rounds"], problems=j["problems"][:4])
+    return True
 
 
 def mark_reverted(ctx: Ctx, why: str):
@@ -826,6 +875,11 @@ def phase_final(ctx: Ctx, watcher):
         ctx.ev.emit("browser.check", ok=b["ok"], pages=len(b["pages"]), problems=b["problems"][:10], skipped=b["skipped"])
         if not b["ok"] and not b["skipped"]:
             st["limitations"].append("browser check found problems: " + "; ".join(b["problems"][:5])[:600])
+    if time.time() < ctx.force_at() - 180:
+        check_journey(ctx)
+    j = st.get("journey")
+    if j and not j["ok"]:
+        st["limitations"].append("using the app as its user would fails: " + (j["skipped"] or "; ".join(j["problems"][:5]))[:900])
     st["phase"] = "report"
     ctx.save()
 
