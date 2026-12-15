@@ -25,7 +25,7 @@ Edit `factory.yaml`:
 | `run.repo` | Path to the cloned target repository (`gh repo clone owner/repo ../target`) |
 | `run.brief` | A file with the problem statement, pasted verbatim |
 | `run.hard_stop` | Local time the code freezes, e.g. `"16:30"` |
-| `models.endpoints` | Any OpenAI-compatible URL; the key comes from the env var `api_key_env` or the 0600 file `api_key_file` |
+| `models.endpoints` | Any OpenAI-compatible URL; the key comes from the env var `api_key_env` or the 0600 file `api_key_file`; or `kind: claude_code` to use Claude Code (`claude -p`) as a model, roles `cc/haiku`, `cc/sonnet`, `cc/opus`; Claude over the API: base_url `https://api.anthropic.com/v1`, models `anthropic/claude-sonnet-5-5` (see `factory.example.yaml`) |
 | `models.endpoints[].start_cmd` | Optional: a command that starts a local model server; run only the first time a call falls back to that endpoint |
 | `models.roles` | `endpoint/model` for `plan` and `edit`: a fallback chain (first = preferred; on rate limits or errors it moves on; endpoints without a key are skipped) |
 | `exec.install` | `auto`, or the project's setup, e.g. `pnpm install && docker compose up -d && pnpm db:reset` |

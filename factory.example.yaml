@@ -16,6 +16,19 @@ models:
       api_key_env: SHARED_API_KEY
       api_key_file: ~/.proofline-shared-key   # alternative to the env var: a 0600 file holding only the key
       # extra_body: {chat_template_kwargs: {enable_thinking: false}}   # Qwen3 on vLLM: switch thinking off
+    # Claude models over the API (Anthropic's OpenAI-compatible endpoint): roles take anthropic/claude-haiku-5-5,
+    # anthropic/claude-sonnet-5-5, anthropic/claude-opus-5-5
+    # - name: anthropic
+    #     base_url: https://api.anthropic.com/v1
+    #     api_key_env: ANTHROPIC_API_KEY
+    #     api_key_file: ~/.proofline-anthropic-key
+    # Claude Code as a model (`claude -p`, uses the machine's Claude login, no API key): roles take cc/haiku,
+    # cc/sonnet, cc/opus (or a full model id). Tools, settings and session files are off; it is only a model.
+    # - name: cc
+    #     kind: claude_code
+    #     timeout_s: 300
+    #     effort: low              # optional: low | medium | high
+    #     command: claude          # optional: path to the binary
   roles:
     plan: [shared/REPLACE-MODEL]  # first = preferred; the rest is the fallback chain
     edit: [shared/REPLACE-MODEL]

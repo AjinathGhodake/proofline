@@ -113,6 +113,10 @@ def cmd_doctor(a):
             ok &= _check(have(need), f"{need} installed for {tc['lang']}")
     from .llm import _ssl_ctx
     for e in cfg["models"]["endpoints"]:
+        if e.get("kind") == "claude_code":
+            from .toolchain import have
+            ok &= _check(have(e.get("command") or "claude"), f"endpoint {e['name']} (Claude Code) installed")
+            continue
         url = e["base_url"].rstrip("/") + "/models"
         headers = dict(e.get("headers") or {})
         from .llm import endpoint_key

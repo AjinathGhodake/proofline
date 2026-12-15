@@ -7,7 +7,10 @@ import json
 import os
 import random
 import re
+import shutil
 import ssl
+import subprocess
+import tempfile
 import threading
 import time
 import urllib.error
@@ -135,7 +138,7 @@ class LLM:
     def __init__(self, cfg: dict, run_dir, evidence=None, deadline: float | None = None):
         self.m = cfg["models"]
         self.endpoints = {e["name"]: e for e in self.m["endpoints"]}
-        self.allow = {urlparse(e["base_url"]).hostname for e in self.m["endpoints"]}
+        self.allow = {urlparse(e["base_url"]).hostname for e in self.m["endpoints"] if e.get("base_url")}
         self.roles = self.m["roles"]
         self.limiter = Limiter(self.m["max_concurrency"])
         self.breaker: dict[str, list] = {}
@@ -474,6 +477,8 @@ class LLM:
         ep_name, model = ref.split("/", 1)
         self._tl.live_ctx = (tag, ref)
         ep = self.endpoints[ep_name]
+        if ep.get("kind") == "claude_code":
+            return self._call_claude_code(ref, ep, model, messages, max_tokens, tag, cache_salt)
         url = ep["base_url"].rstrip("/") + ep.get("path", "/chat/completions")
         host = urlparse(url).hostname
         if host not in self.allow:
@@ -588,6 +593,92 @@ class LLM:
                 raise DeadlineHit("run deadline reached during backoff")
             time.sleep(wait)
         raise (EmptyReply if empty else LLMError)(f"{ref}: {err}")
+
+    def _call_claude_code(self, ref, ep, model, messages, max_tokens, tag, cache_salt: str = "") -> Reply:
+        """An endpoint of kind `claude_code`: one `claude -p` call per model call, with the model alias (haiku,
+        sonnet, opus) or full id after the slash. No tools, no settings, no session files, an empty working
+        directory: it is only a model here; Proofline's loop and gates stay in charge."""
+        system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
+        turns = [m for m in messages if m["role"] != "system"]
+        if len(turns) == 1:
+            prompt = turns[0]["content"]
+        else:
+            prompt = "\n\n".join(f"[{m['role']}]\n{m['content']}" for m in turns) + "\n\n[assistant]\n"
+        exe = ep.get("command") or "claude"
+        argv = [exe, "-p", "--model", model, "--tools", "", "--output-format", "json", "--no-session-persistence",
+                "--setting-sources", "", "--disable-slash-commands", "--strict-mcp-config",
+                "--system-prompt", system or "You are a coding model. Answer exactly as asked."]
+        if ep.get("effort"):
+            argv += ["--effort", str(ep["effort"])]
+        key = hashlib.sha256(json.dumps([argv, prompt, cache_salt], sort_keys=True).encode()).hexdigest()
+        cp = self.cache / f"{key}.json"
+        try:
+            cached = json.loads(cp.read_text()) if cp.exists() else None
+        except (OSError, json.JSONDecodeError):
+            cached = None
+        if cached and cached.get("text"):
+            self._log(model=ref, tag=tag, ok=True, cached=True, latency=0, prompt_tokens=0, completion_tokens=0)
+            return Reply(cached["text"], ref, 0.0, cached=True, finish_reason="stop")
+        if not shutil.which(exe):
+            raise LLMError(f"http 404: {exe} (Claude Code) is not installed on this machine")
+        timeout = float(ep.get("timeout_s") or self.m["timeout_s"])
+        attempts = int(ep.get("retries") or 2)
+        err = None
+        for attempt in range(attempts):
+            if self.deadline and time.time() > self.deadline:
+                raise DeadlineHit("run deadline reached")
+            self._beat(f"claude code call {tag} attempt {attempt + 1}")
+            t0 = time.time()
+            try:
+                with self.limiter, tempfile.TemporaryDirectory(prefix="proofline-cc-") as cwd:
+                    p = subprocess.run(argv, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=cwd)
+                try:
+                    out = json.loads(p.stdout)
+                except json.JSONDecodeError:
+                    out = {}
+                text = strip_think(str(out.get("result") or "")).strip()
+                if p.returncode != 0 or out.get("is_error"):
+                    msg = (text or p.stderr or p.stdout or "no output")[:300]
+                    if re.search(r"rate limit|usage limit|overloaded|429", msg, re.I):
+                        self._log(model=ref, tag=tag, ok=False, error=msg, attempt=attempt + 1)
+                        raise RateLimited(f"{ref}: {msg}", 600.0)
+                    if re.search(r"not logged in|invalid api key|authentication|/login", msg, re.I):
+                        self._log(model=ref, tag=tag, ok=False, error=msg, attempt=attempt + 1)
+                        raise LLMError("http 401: " + msg)
+                    raise LLMError(msg)
+                if not text:
+                    raise EmptyReply("empty content")
+                lat = time.time() - t0
+                self.note_outcome(True)
+                atomic_write(cp, json.dumps({"text": text}, ensure_ascii=True))
+                with self.lock:
+                    self.n += 1
+                    tname = f"{self.n:04d}-{tag or 'call'}.json"
+                try:
+                    (self.tdir / tname).write_text(
+                        json.dumps({"model": ref, "tag": tag, "messages": messages, "reply": text}, ensure_ascii=True, indent=1))
+                except OSError:
+                    pass
+                u = out.get("usage") or {}
+                pt = int(u.get("input_tokens") or 0) + int(u.get("cache_creation_input_tokens") or 0) + int(u.get("cache_read_input_tokens") or 0)
+                ct = int(u.get("output_tokens") or 0)
+                self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt or len(prompt) // 4,
+                          completion_tokens=ct or len(text) // 4, finish_reason="stop", attempt=attempt + 1, transcript=tname,
+                          cost_usd=out.get("total_cost_usd"))
+                self.last_had_reasoning, self.last_reasoning_chars, self.last_loop_cut = False, 0, 0
+                return Reply(text, ref, lat, pt, ct, finish_reason="stop")
+            except (DeadlineHit, RateLimited):
+                raise
+            except subprocess.TimeoutExpired:
+                err = f"timeout after {timeout:.0f}s"
+            except LLMError as e:
+                if str(e).startswith("http 40"):
+                    raise
+                err = str(e)
+            self.note_outcome(False)
+            self._log(model=ref, tag=tag, ok=False, error=str(err)[:300], attempt=attempt + 1, latency=round(time.time() - t0, 2))
+            time.sleep(min(10.0, 2 ** attempt))
+        raise LLMError(f"{ref}: {err}")
 
     def stats(self) -> dict:
         s = {"calls": 0, "ok": 0, "failed": 0, "cached": 0, "prompt_tokens": 0, "completion_tokens": 0,
