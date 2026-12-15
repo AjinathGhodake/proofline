@@ -14,10 +14,12 @@ import tempfile
 import threading
 import time
 import urllib.error
+from datetime import datetime, timedelta
 import urllib.request
 from dataclasses import dataclass
 from pathlib import Path
 from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
 
 from .protocol import find_block_repeat, find_loop, strip_think
 from .util import atomic_write, redact
@@ -103,6 +105,26 @@ class RateLimited(Exception):
     def __init__(self, msg: str, cool_s: float):
         super().__init__(msg)
         self.cool_s = cool_s
+
+
+LIMIT_TEXT = re.compile(r"rate limit|usage limit|overloaded|\b429\b|hit your .{0,30}limit|out of usage|usage credits|limit.{0,12}resets", re.I)
+
+
+def limit_cool_s(msg: str, default: float = 600.0, now: datetime | None = None) -> float:
+    """Seconds until a plan limit lifts, from text such as "resets 5:30pm (Asia/Kolkata)"; `default` when there is none."""
+    m = re.search(r"resets\s+(\d{1,2})(?::(\d{2}))?\s*([ap]m)(?:\s*\(([^)]+)\))?", msg, re.I)
+    if not m:
+        return default
+    try:
+        tz = ZoneInfo(m.group(4)) if m.group(4) else None
+    except Exception:
+        tz = None
+    now = now or datetime.now(tz)
+    h = int(m.group(1)) % 12 + (12 if m.group(3).lower() == "pm" else 0)
+    at = now.replace(hour=h, minute=int(m.group(2) or 0), second=0, microsecond=0)
+    if at <= now:
+        at += timedelta(days=1)
+    return min((at - now).total_seconds() + 60, 6 * 3600.0)
 
 
 def endpoint_key(ep: dict) -> str:
@@ -202,8 +224,10 @@ class LLM:
         messages = fit(messages, int(self.m["context_tokens"] * 0.8) - mt)
         temp = self.m["temperature"] if temperature is None else temperature
         last = None
-        for _round in range(3):
-            tried = False
+        _round = 0
+        while _round < 3:
+            _round += 1
+            tried, limited = False, 0
             refs = [r for r in self.models_for(role) if not (self.breaker.get(r) and self.breaker[r][1] > time.time())]
             if start_after in refs:
                 k = refs.index(start_after) + 1
@@ -220,6 +244,7 @@ class LLM:
                     raise
                 except RateLimited as e:
                     last = LLMError(str(e))
+                    limited += 1
                     self.breaker[ref] = [0, time.time() + e.cool_s]
                     if self.ev:
                         self.ev.emit("llm.rate_limited", model=ref, cool_s=round(e.cool_s), error=str(e)[:200])
@@ -248,17 +273,24 @@ class LLM:
                         b[0] = 0
                         if self.ev:
                             self.ev.emit("llm.breaker_open", model=ref, error=str(e)[:200])
-            if tried:
+            all_limited = bool(tried and limited and limited == len(refs))
+            if tried and not all_limited:
                 break
-            # every model's breaker is open: wait for the first to close instead of failing instantly
-            wake = min(b[1] for b in list(self.breaker.values()) if b[1])
-            wait = max(1.0, wake - time.time())
-            if self.deadline and time.time() + wait > self.deadline:
+            # every model's breaker is open, or every model hit its usage limit: wait for the first to open again
+            # instead of failing task after task (waiting for a limit does not use up the rounds)
+            now = time.time()
+            wake = min([b[1] for b in list(self.breaker.values()) if b[1] > now] or [now + 60])
+            wait = max(1.0, wake - now)
+            if all_limited:
+                _round -= 1
+            if self.deadline and now + wait > self.deadline:
                 raise DeadlineHit("run deadline reached while all models were unavailable")
             if self.ev:
-                self.ev.emit("llm.waiting_for_models", seconds=round(wait))
-            self._beat(f"waiting {wait:.0f}s for models")
-            time.sleep(wait)
+                self.ev.emit("llm.waiting_for_models", seconds=round(wait), usage_limit=all_limited)
+            end = now + wait
+            while time.time() < end:  # in steps, so the watchdog keeps seeing a heartbeat
+                self._beat(f"waiting {max(0, end - time.time()):.0f}s for models" + (" (usage limit)" if all_limited else ""))
+                time.sleep(min(30.0, max(0.5, end - time.time())))
         raise LLMError(f"all models failed for role {role}: {last}")
 
     def _ensure_started(self, ep: dict):
@@ -600,14 +632,24 @@ class LLM:
         directory: it is only a model here; Proofline's loop and gates stay in charge."""
         system = "\n\n".join(m["content"] for m in messages if m["role"] == "system")
         turns = [m for m in messages if m["role"] != "system"]
+        blocks = bool(ep.get("blocks")) and len(turns) > 1
         if len(turns) == 1:
             prompt = turns[0]["content"]
+        elif blocks:
+            # one text block per turn: the provider's prompt cache matches a repeated start only at block boundaries,
+            # so a conversation sent as one block is written to the cache again on every call and never read
+            parts = [turns[0]["content"]] + [f"[{m['role']}]\n{m['content']}" for m in turns[1:]] + ["[assistant]\n"]
+            prompt = json.dumps({"type": "user", "message": {"role": "user", "content": [
+                {"type": "text", "text": x or "(empty)"} for x in parts]}}) + "\n"
         else:
             prompt = "\n\n".join(f"[{m['role']}]\n{m['content']}" for m in turns) + "\n\n[assistant]\n"
         exe = ep.get("command") or "claude"
-        argv = [exe, "-p", "--model", model, "--tools", "", "--output-format", "json", "--no-session-persistence",
+        argv = [exe, "-p", "--model", model, "--tools", "", "--output-format", "stream-json" if blocks else "json",
+                "--no-session-persistence",
                 "--setting-sources", "", "--disable-slash-commands", "--strict-mcp-config",
                 "--system-prompt", system or "You are a coding model. Answer exactly as asked."]
+        if blocks:
+            argv += ["--input-format", "stream-json", "--verbose"]
         if ep.get("effort"):
             argv += ["--effort", str(ep["effort"])]
         key = hashlib.sha256(json.dumps([argv, prompt, cache_salt], sort_keys=True).encode()).hexdigest()
@@ -632,16 +674,20 @@ class LLM:
             try:
                 with self.limiter, tempfile.TemporaryDirectory(prefix="proofline-cc-") as cwd:
                     p = subprocess.run(argv, input=prompt, capture_output=True, text=True, timeout=timeout, cwd=cwd)
-                try:
-                    out = json.loads(p.stdout)
-                except json.JSONDecodeError:
-                    out = {}
+                out = {}
+                for line in ([x for x in p.stdout.splitlines() if x.startswith("{")] if blocks else [p.stdout]):
+                    try:
+                        o = json.loads(line)
+                    except json.JSONDecodeError:
+                        continue
+                    if isinstance(o, dict) and (not blocks or o.get("type") == "result"):
+                        out = o
                 text = strip_think(str(out.get("result") or "")).strip()
                 if p.returncode != 0 or out.get("is_error"):
                     msg = (text or p.stderr or p.stdout or "no output")[:300]
-                    if re.search(r"rate limit|usage limit|overloaded|429", msg, re.I):
+                    if LIMIT_TEXT.search(msg):
                         self._log(model=ref, tag=tag, ok=False, error=msg, attempt=attempt + 1)
-                        raise RateLimited(f"{ref}: {msg}", 600.0)
+                        raise RateLimited(f"{ref}: {msg}", float(ep.get("limit_cool_s") or limit_cool_s(msg)))
                     if re.search(r"not logged in|invalid api key|authentication|/login", msg, re.I):
                         self._log(model=ref, tag=tag, ok=False, error=msg, attempt=attempt + 1)
                         raise LLMError("http 401: " + msg)
@@ -664,7 +710,8 @@ class LLM:
                 ct = int(u.get("output_tokens") or 0)
                 self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt or len(prompt) // 4,
                           completion_tokens=ct or len(text) // 4, finish_reason="stop", attempt=attempt + 1, transcript=tname,
-                          cost_usd=out.get("total_cost_usd"))
+                          cost_usd=out.get("total_cost_usd"), cache_read=u.get("cache_read_input_tokens"),
+                          cache_write=u.get("cache_creation_input_tokens"))
                 self.last_had_reasoning, self.last_reasoning_chars, self.last_loop_cut = False, 0, 0
                 return Reply(text, ref, lat, pt, ct, finish_reason="stop")
             except (DeadlineHit, RateLimited):

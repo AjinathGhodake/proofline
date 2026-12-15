@@ -165,11 +165,30 @@ def _short_action(text: str) -> str:
                        for k, v in obj.items()}, ensure_ascii=False) if isinstance(obj, dict) else text
 
 
-def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6) -> list[dict]:
+PRUNE_BLOCK = 6
+
+
+def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6, protect_tokens: int | None = None) -> list[dict]:
     """Keep the system and opening messages and the last `keep_last` verbatim; stub older observations, oldest first,
-    until the estimated size (characters // 4) fits the budget."""
+    until the estimated size (characters // 4) fits the budget.
+    With `protect_tokens` (the way OpenCode prunes), old tool results are also cleared whatever the total size: only
+    the newest messages worth `protect_tokens` stay whole. The cut moves in blocks of PRUNE_BLOCK messages, so the
+    start of the prompt stays the same for several calls and the provider's cache can be used."""
     out = [dict(m) for m in messages]
     size = lambda: sum(len(m["content"]) for m in out) // 4  # noqa: E731
+    if protect_tokens:
+        tail, cut = 0, len(out)
+        while cut > 2 and tail < protect_tokens:
+            cut -= 1
+            tail += len(out[cut]["content"]) // 4
+        cut = 2 + ((cut - 2) // PRUNE_BLOCK) * PRUNE_BLOCK
+        cut = min(cut, max(2, len(out) - keep_last))
+        for i in range(2, cut):
+            m = out[i]
+            if m["role"] == "assistant":
+                out[i] = {**m, "content": _short_action(m["content"])}
+            elif not m["content"].endswith(STUB):
+                out[i] = {**m, "content": f"{m['content'].splitlines()[0] if m['content'] else ''} {STUB}"}
     for i in range(2, max(2, len(out) - keep_last)):
         if size() <= budget_tokens and (i - 2) % 12 == 0:  # in blocks, so the start of the prompt stays the same for
             break                                          # several calls and the provider's cache can be used

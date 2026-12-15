@@ -28,6 +28,7 @@ models:
     #     kind: claude_code
     #     timeout_s: 300
     #     effort: low              # optional: low | medium | high
+    #     blocks: true             # send each turn as its own block, so the provider's prompt cache is read, not rewritten
     #     command: claude          # optional: path to the binary
   roles:
     plan: [shared/REPLACE-MODEL]  # first = preferred; the rest is the fallback chain
@@ -69,6 +70,8 @@ tasks:
   max_attempts: 3
   max_minutes: 12
   max_tasks: 12
+  # keep_recent_tokens: 12000     # agent: only the newest messages worth this much stay whole; older tool results are cleared each step
+  # max_steps: 30
 
 report:
   title: Proofline run report

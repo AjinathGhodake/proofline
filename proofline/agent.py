@@ -186,6 +186,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     tid, attempt_no = t["id"], t.get("attempt_no", 1)
     tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
     max_steps = int(tcfg.get("max_steps", 30))
+    keep_recent = int(tcfg.get("keep_recent_tokens") or 0) or None
     budget = min(int(int(mcfg["context_tokens"]) * 0.8) - int(mcfg["max_tokens"]), int(tcfg.get("context_tokens") or 10 ** 9))
     test_file = guess_test_file(ctx, t, t["files"])
     t["test_file"] = test_file
@@ -235,7 +236,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
             step = st["step"]
             _check_time(deadline)
             ctx.beat(f"{tid} step {step + 1}")
-            rep = ctx.llm.chat("edit", compact(messages, budget), tag=f"{tid}-s{step}",
+            rep = ctx.llm.chat("edit", compact(messages, budget, protect_tokens=keep_recent), tag=f"{tid}-s{step}",
                                cache_salt=f"{tid}:{attempt_no}:{step}", start_after=pin, until=first_action_end)
             st["step"] = step + 1
             if rep.model and rep.model not in models:

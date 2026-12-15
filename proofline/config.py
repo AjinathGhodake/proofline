@@ -81,6 +81,8 @@ DEFAULTS = {
         "review_rounds": 3,         # agent worker: an independent model (roles.review) must accept the change; at most this
                                     # many reviews per attempt, then it passes with the objection on record. 0 = off
         "max_steps": 30,            # agent worker: model turns per task attempt
+        "keep_recent_tokens": 12000,  # agent worker: only the newest messages worth this much stay whole; older tool results
+                                    # are cleared at every step (0 = clear them only when context_tokens is passed)
         "agent_commands": ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
                            "python -m py_compile"],   # extra command prefixes the agent's `run` action may use
     },
