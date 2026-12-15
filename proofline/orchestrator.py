@@ -205,7 +205,7 @@ def ensure_container(ctx: Ctx):
     alive = run_cmd(f"docker inspect -f '{{{{.State.Running}}}}' {name}", ctx.root, 30, env)
     if alive.code != 0 or "true" not in alive.out:
         run_cmd(f"docker rm -f {name}", ctx.root, 30, env)
-        r = run_cmd(f"docker run -d --name {name} -v {ctx.root}:/w -w /w {ex['image']} sleep infinity", ctx.root, 300, env)
+        r = run_cmd(f"docker run -d --name {name} {ex.get('docker_args') or ''} -v {ctx.root}:/w -w /w {ex['image']} sleep infinity", ctx.root, 300, env)
         if r.code != 0:
             raise SystemExit(f"could not start the toolchain container: {r.out[-500:]}")
     ctx.container = name

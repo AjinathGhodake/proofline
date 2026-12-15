@@ -44,6 +44,7 @@ DEFAULTS = {
         "mode": "host",             # host | docker
         "image": None,              # docker mode image, e.g. python:3.12 or node:24
         "docker_context": "desktop-linux",
+        "docker_args": "",          # extra `docker run` arguments for the toolchain container, e.g. "--network host --user 1000:1000"
         "install": "auto",
         "test": "auto",
         "test_one": "auto",         # template with {files}
