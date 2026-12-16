@@ -25,6 +25,10 @@ def _tokens(s: str) -> int:
     return len(s) // 4
 
 
+def _cap(s: str, n: int) -> str:
+    return s if len(s) <= n else s[:max(0, n - 40)] + "\n[cut to fit the context budget]\n"
+
+
 def _left(budget_tokens: int, *parts: str) -> int:
     """Characters still free under the budget."""
     return max(0, budget_tokens * 4 - sum(len(p) for p in parts))
@@ -37,7 +41,8 @@ def _prefix(ctx, budget_tokens: int) -> str:
         docs = docs[:cap] + "\n[cut: read the files for the rest]"
     run_dir = getattr(ctx, "run_dir", None)
     lessons = notes.read(run_dir, min(NOTES_TOKENS, budget_tokens // 8)) if run_dir else ""
-    return f"PROJECT DOCS:\n{docs}\n\nRUN NOTES (lessons from earlier tasks in this run):\n{lessons or '(none yet)'}\n\n"
+    text = f"PROJECT DOCS:\n{docs}\n\nRUN NOTES (lessons from earlier tasks in this run):\n{lessons or '(none yet)'}\n\n"
+    return text[:budget_tokens * 2]  # never more than half the budget; the rule depends on the budget only
 
 
 def build(ctx, t: dict, budget_tokens: int) -> Pack:
@@ -49,7 +54,7 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
     new = list(t.get("new_files") or [])
     targets = [f for f in dict.fromkeys(t.get("files") or []) if (root / f).is_file()]
     sizes = {f: (root / f).stat().st_size for f in targets}
-    fits = len(new) <= MAX_NEW_FILES and _tokens("x" * sum(sizes.values())) <= budget_tokens
+    fits = len(new) <= MAX_NEW_FILES and sum(sizes.values()) // 4 <= budget_tokens
     task_text = " ".join(str(v) for v in t.values() if isinstance(v, (str, list)))
     kws = keywords(task_text)
 
@@ -59,6 +64,7 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
     if new:
         head += f"FILES THIS TASK CREATES (they do not exist yet): {', '.join(new)}\n"
     head += f"\nREQUIREMENTS AND ACCEPTANCE:\n{reqs}\n"
+    head = _cap(head, budget_tokens)  # a quarter of the budget in characters
     all_files = list(t.get("files") or []) + new
     rules = (agent_rules(ctx, all_files, task_text) or component_docs(ctx, all_files, task_text) or "")[:budget_tokens]
     extra = rules
@@ -68,12 +74,20 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
     extra += clarifications(ctx)
     hist = t.get("history") or []
     if hist:
-        extra += "\nEARLIER ATTEMPTS AT THIS TASK (do not repeat what failed):\n" + "\n".join(
-            f"- attempt {h.get('attempt_no')}: {h.get('steps', 0)} steps; changed {', '.join(h.get('changed') or []) or 'nothing'}; "
-            f"ended: {h.get('ended') or h.get('last_gate') or 'no result'}" for h in hist) + "\n"
+        rows = [f"- attempt {h.get('attempt_no')}: {h.get('steps', 0)} steps; changed {', '.join(h.get('changed') or []) or 'nothing'}; "
+                f"ended: {h.get('ended') or h.get('last_gate') or 'no result'}" for h in hist]
+        keep, used = [], 0
+        for r in reversed(rows):  # the newest attempts matter most
+            r = _cap(r, 600)
+            if used + len(r) > budget_tokens // 2:
+                break
+            keep.insert(0, r)
+            used += len(r) + 1
+        if keep:
+            extra += "\nEARLIER ATTEMPTS AT THIS TASK (do not repeat what failed):\n" + "\n".join(keep) + "\n"
     if t.get("retry_context"):
-        extra += "\nRETRY: " + t["retry_context"] + "\n"
-    task_part = head + extra
+        extra += "\nRETRY: " + _cap(str(t["retry_context"]), budget_tokens) + "\n"
+    task_part = head + _cap(extra, budget_tokens)  # another quarter
 
     # target files: whole while they fit, else the ranges around the task's keywords
     files_txt, shown = "\nTARGET FILES:\n", []
@@ -112,4 +126,5 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
                 sect += chunk
             if sect:
                 task_part += "\nNEAREST EXISTING TEST AND ITS HELPERS:\n" + sect
-    return Pack(prefix + task_part, prefix, fits, shown)
+    text = (prefix + task_part)[:budget_tokens * 4]  # the ceiling holds for any input
+    return Pack(text, prefix, fits, shown)

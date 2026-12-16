@@ -109,3 +109,25 @@ def test_resume_rebuilds_a_stale_index(tmp_path):
     (tmp_path / "run" / "index.json").write_text('{"version": 1, "files": {"a.py": {"symbols": [["one", "function", 1, 2]], "imports": [], "ids": [], "terms": {}}}}')
     again = RealCtx(cfg)
     assert [s.name for s in again.index.symbols("a.py")] == ["two"]
+
+
+def test_ceiling_holds_for_oversized_task_pieces(ctx):
+    big = "x " * 60000
+    t = _task(steps=big, guidance=[big], retry_context=big,
+              history=[{"attempt_no": i, "steps": 3, "changed": ["calc.py"] * 500, "ended": big} for i in range(50)])
+    ctx.state["guidance_all"] = [big]
+    ctx.state["answers"] = [big]
+    ctx.state["requirements"][0]["acceptance"] = [big]
+    p = build(ctx, t, 12000)
+    assert len(p.text) // 4 <= 12000
+    assert p.prefix == build(ctx, _task(), 12000).prefix and p.text.startswith(p.prefix)
+    assert "def add" in p.text  # the target file still made it in
+
+
+def test_small_budget_with_large_docs(ctx):
+    _w(ctx.root, "README.md", "doc line\n" * 20000)
+    for i in range(200):
+        notes.add(ctx.run_dir, f"note {i} " + "word " * 20)
+    a, b = build(ctx, _task(), 2000), build(ctx, _task(files=["stats.py"], steps="y " * 9000), 2000)
+    assert len(a.text) // 4 <= 2000 and len(b.text) // 4 <= 2000
+    assert a.prefix == b.prefix and len(a.prefix) // 4 <= 2000
