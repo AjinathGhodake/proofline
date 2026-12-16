@@ -60,10 +60,10 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
 
     reqs = "\n".join(f"{r['id']}: {r['text']}\n" + "\n".join(f"  - {a}" for a in r.get("acceptance", []))
                      for r in _reqs_for(ctx, t)[:3])
-    head = f"TASK: {t.get('title', '')}\n{t.get('steps', '')}\n"
+    head = f"TASK: {_cap(str(t.get('title', '')), 400)}\n{_cap(str(t.get('steps', '')), budget_tokens // 3)}\n"
     if new:
-        head += f"FILES THIS TASK CREATES (they do not exist yet): {', '.join(new)}\n"
-    head += f"\nREQUIREMENTS AND ACCEPTANCE:\n{reqs}\n"
+        head += _cap(f"FILES THIS TASK CREATES (they do not exist yet): {', '.join(new)}\n", 600)
+    head += f"\nREQUIREMENTS AND ACCEPTANCE:\n{_cap(reqs, budget_tokens // 3)}\n"  # each part capped on its own, so the requirements always come through
     head = _cap(head, budget_tokens)  # a quarter of the budget in characters
     all_files = list(t.get("files") or []) + new
     rules = (agent_rules(ctx, all_files, task_text) or component_docs(ctx, all_files, task_text) or "")[:budget_tokens]

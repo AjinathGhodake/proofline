@@ -131,3 +131,9 @@ def test_small_budget_with_large_docs(ctx):
     a, b = build(ctx, _task(), 2000), build(ctx, _task(files=["stats.py"], steps="y " * 9000), 2000)
     assert len(a.text) // 4 <= 2000 and len(b.text) // 4 <= 2000
     assert a.prefix == b.prefix and len(a.prefix) // 4 <= 2000
+
+
+def test_long_steps_do_not_cut_off_the_requirements(ctx):
+    p = build(ctx, _task(steps="step " * 20000), 12000)
+    assert "REQUIREMENTS AND ACCEPTANCE:" in p.text and "3-1 is 2" in p.text
+    assert len(p.text) // 4 <= 12000
