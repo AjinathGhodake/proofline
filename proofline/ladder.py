@@ -86,7 +86,7 @@ def run_ladder(ctx, t: dict, base: str, deadline: float) -> str:
             test_file = guess_test_file(ctx, t, t["files"])
             try:
                 status = run_agent(ctx, t, base, deadline, role="strong" if strong else "fast",
-                                   opening=opening_from_pack(ctx, t, test_file, pack, why), final=False)
+                                   opening=opening_from_pack(ctx, t, test_file, pack, why), final=False, ladder=True)
             except BudgetExceeded:
                 if not strong:
                     raise

@@ -266,3 +266,36 @@ def test_budget_exceeded_reaching_run_task_is_the_cap_not_an_outage(loop_env, wo
     t = loop_env.t
     assert t["blocked_reason"] == "claude cap reached" and "claude cap reached" in t["notes"][-1]
     assert not t.get("requeues") and loop_env.worktree_clean_at_base()
+
+
+def test_review_rounds_count_across_the_loop_rungs_too(loop_env):
+    laddered(loop_env).script([GOOD, GOOD] + happy() + [stuck("no")])
+    loop_env.ctx.cfg["models"]["roles"] = {"edit": ["a/m"], "review": ["b/m"]}
+    loop_env.ctx.cfg["tasks"]["review_rounds"] = 3
+    plain = loop_env.ctx.llm.chat
+
+    def chat(role, messages, **kw):
+        if "-review" in kw.get("tag", ""):
+            return Reply(text=NO, model="b/m", latency=0.0, finish_reason="stop")
+        return plain(role, messages, **kw)
+    loop_env.ctx.llm.chat = chat
+    ladder.run_ladder(loop_env.ctx, loop_env.t, loop_env.base, far())
+    assert [e["round"] for e in loop_env.events("review.done")] == [1, 2, 3]
+    fast = [e for e in loop_env.events("ladder.rung") if e["rung"] == "fast_loop"][0]
+    assert "after 3 reviews" in fast["reason"]  # the third review of the attempt, not the fast loop's first
+
+
+def test_the_default_worker_counts_review_rounds_per_run_agent_call(loop_env):
+    from proofline.agent import run_agent
+    loop_env.t["review_rounds_used"] = 5  # left over: the default worker does not read it
+    loop_env.ctx.cfg["models"]["roles"] = {"edit": ["a/m"], "review": ["b/m"]}
+    loop_env.script(happy())
+    plain = loop_env.ctx.llm.chat
+
+    def chat(role, messages, **kw):
+        if "-review" in kw.get("tag", ""):
+            return Reply(text=OK, model="b/m", latency=0.0, finish_reason="stop")
+        return plain(role, messages, **kw)
+    loop_env.ctx.llm.chat = chat
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far()) == "passed"
+    assert [e["round"] for e in loop_env.events("review.done")] == [1]

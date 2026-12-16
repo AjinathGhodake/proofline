@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import gates
 from .agent_context import _helpers, _package_dir, _read, compact, opening_message, project_docs
-from .agent_tools import Observation, Toolbox, first_action_end, parse_actions
+from .agent_tools import ACTIONS, Observation, Toolbox, first_action_end, parse_actions
 from .llm import DeadlineHit, LLMError
 from .protocol import ParseError
 from .spec import Invalid, ask_json, prompt, system
@@ -191,9 +191,11 @@ def _cut_short(e: Exception) -> str:
 
 
 def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", opening: str | None = None,
-              final: bool = True) -> str:
+              final: bool = True, ladder: bool = False) -> str:
     """role: the model chain the loop uses; opening: the first user message instead of opening_message(...);
-    final=False (a ladder rung that is not the last): a blocked end is only recorded, the caller ends the task."""
+    final=False (a ladder rung that is not the last): a blocked end is only recorded, the caller ends the task;
+    ladder=True (a ladder loop rung): the note action is offered, and review rounds count against the task attempt's
+    total in t["review_rounds_used"] (shared with the one-shot, repair and other loop rungs)."""
     tid, attempt_no = t["id"], t.get("attempt_no", 1)
     tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
     max_steps = int(tcfg.get("max_steps", 30))
@@ -206,14 +208,17 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
     t["attempts"] = t.get("attempts", 0) + 1
     tb = Toolbox(ctx, t, base, test_file)
     messages = [system(), {"role": "user", "content": opening or opening_message(ctx, t, test_file)}]
-    tpath = Path(ctx.run_dir) / "transcripts" / f"{tid}-a{attempt_no}-loop.json"
+    tpath = Path(ctx.run_dir) / "transcripts" / (f"{tid}-a{attempt_no}-loop.json" if role == "edit"
+                                                  else f"{tid}-a{attempt_no}-{role}-loop.json")
     if role == "edit" and t.get("core") and not t.get("start_after") and hasattr(ctx.llm, "models_for"):  # the central rules: the review model
         strong, refs = list(ctx.llm.models_for("review"))[:1], list(ctx.llm.models_for("edit"))
         if strong and strong[0] in refs[1:]:
             t["start_after"] = refs[refs.index(strong[0]) - 1]
     pin = t.get("start_after")  # kept until the attempt ends, so a resume after a crash starts on the same model
     models: list[str] = []
-    st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False, "prompt_tokens": 0}
+    st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False, "prompt_tokens": 0,
+          "reviews": t.get("review_rounds_used", 0) if ladder else 0}
+    actions = ACTIONS if ladder else tuple(x for x in ACTIONS if x != "note")  # only the ladder reads run notes
     invalid = 0
     refused: dict[tuple, int] = {}
 
@@ -268,7 +273,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                 action = "truncated"
             else:
                 try:
-                    batch = parse_actions(rep.text)
+                    batch = parse_actions(rep.text, actions)
                     a = batch[0]
                 except ParseError as e:
                     why = str(e)
@@ -378,4 +383,6 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
         raise
     finally:
         record()
+        if ladder:
+            t["review_rounds_used"] = st["reviews"]
 

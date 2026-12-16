@@ -15,8 +15,7 @@ ACTIONS (one per reply, as a JSON object with an "action" key; read, grep and ls
 - {"action": "test", "path": "$test_file"}   run a test file and see the result
 - {"action": "run", "cmd": "git diff"}   run one allowed read-only or check command (no shell operators)
 - {"action": "plan", "todo": ["step 1", "step 2"]}   write down or update your plan
-- {"action": "note", "text": "tests run with pytest -q"}   save one short lesson every later task in this run should know (a command that works, a trap in this repo); not a status update
-- {"action": "done", "summary": "what you changed"}   finish; allowed only after the acceptance test passes
+$note_action- {"action": "done", "summary": "what you changed"}   finish; allowed only after the acceptance test passes
 - {"action": "stuck", "reason": "why", "split": [{"title": "...", "steps": "...", "files": ["..."]}]}   give up; "split" is optional and lists smaller tasks that would make this doable
 
 ORDER OF WORK:

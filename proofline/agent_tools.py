@@ -46,16 +46,17 @@ class Observation:
     header: str = ""
 
 
-def parse_action(text: str) -> Action:
-    """One JSON object per turn: {"action": "...", ...args}. Extra objects are ignored and noted."""
+def parse_action(text: str, actions: tuple = ACTIONS) -> Action:
+    """One JSON object per turn: {"action": "...", ...args}. Extra objects are ignored and noted.
+    actions: the names this loop offers (the default agent worker does not offer note)."""
     obj = extract_json(text)
     if isinstance(obj, list):
         obj = next((o for o in obj if isinstance(o, dict)), None)
     if not isinstance(obj, dict) or "action" not in obj:
         raise ParseError('reply with exactly one JSON object with an "action" key, e.g. {"action": "read", "path": "src/a.py"}')
     name = str(obj["action"]).strip().lower()
-    if name not in ACTIONS:
-        raise ParseError(f"unknown action {name!r}; the action must be one of: {', '.join(ACTIONS)}")
+    if name not in actions:
+        raise ParseError(f"unknown action {name!r}; the action must be one of: {', '.join(actions)}")
     args = {k: v for k, v in obj.items() if k != "action"}
     extra = _count_actions(text) - 1
     note = (f"your reply held {extra} more action(s) after this one; they did not run. Only this result is real: "
@@ -72,18 +73,18 @@ def _batch_start(text: str, start: int = 0) -> int | None:
     return k
 
 
-def parse_actions(text: str) -> list[Action]:
+def parse_actions(text: str, actions: tuple = ACTIONS) -> list[Action]:
     """A single action object as parse_action reads it, or a JSON list of up to MAX_BATCH read/grep/ls actions."""
     t = strip_think(text)
     k = _batch_start(t)
     if k is None:
-        return [parse_action(text)]
+        return [parse_action(text, actions)]
     try:
         items, end = json.JSONDecoder(strict=False).raw_decode(t, k)
     except ValueError:
-        return [parse_action(text)]
+        return [parse_action(text, actions)]
     if not isinstance(items, list):
-        return [parse_action(text)]
+        return [parse_action(text, actions)]
     names = [str(o.get("action")).strip().lower() if isinstance(o, dict) else "" for o in items]
     if not items or any(n not in BATCH_ACTIONS for n in names):
         raise ParseError("a list of actions may hold only read, grep and ls; send edit, write, test, run, done one at a time")

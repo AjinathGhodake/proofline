@@ -556,11 +556,41 @@ def test_a_batch_holding_an_edit_runs_nothing(loop_env):
     assert loop_env.events("agent.step")[0]["action"] == "invalid"
 
 
-def test_note_action_adds_a_run_note(loop_env):
+def test_note_action_adds_a_run_note_under_the_ladder(loop_env):
     loop_env.script([act(action="note", text="tests run with pytest -q")] + happy())
-    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future(), ladder=True) == "passed"
     assert "tests run with pytest -q" in (loop_env.ctx.run_dir / "notes.md").read_text()
     assert loop_env.observations()[0].startswith("noted")
+
+
+def test_note_is_an_unknown_action_for_the_default_worker(loop_env):
+    loop_env.script([act(action="note", text="tests run with pytest -q")] + happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    first = loop_env.observations()[0]
+    assert first.startswith("[invalid reply]") and "unknown action 'note'" in first and "note," not in first
+    assert not (loop_env.ctx.run_dir / "notes.md").exists()
+    opening = loop_env.calls[0]["messages"][1]["content"]
+    assert '"action": "note"' not in opening and '"action": "plan"' in opening
+
+
+def test_the_ladder_opening_offers_the_note_action(loop_env):
+    from proofline.agent_context import opening_from_pack
+    from proofline.pack import build
+    text = opening_from_pack(loop_env.ctx, loop_env.t, "tests/test_sub.py", build(loop_env.ctx, loop_env.t, 12000))
+    assert '"action": "note"' in text
+
+
+def test_a_loop_rung_transcript_is_named_by_its_role(loop_env):
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future(), role="fast", ladder=True) == "passed"
+    names = sorted(p.name for p in (loop_env.ctx.run_dir / "transcripts").glob("*.json"))
+    assert names == ["T01-a1-fast-loop.json"]
+
+
+def test_the_default_worker_keeps_the_transcript_name(loop_env):
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert [p.name for p in (loop_env.ctx.run_dir / "transcripts").glob("*.json")] == ["T01-a1-loop.json"]
 
 
 @pytest.mark.parametrize("final", [True, False])
