@@ -84,7 +84,9 @@ def run_oneshot(ctx, t: dict, base: str, deadline: float, pack: Pack, repair: st
         g = check_gates(ctx, t, base, tb)
         if g.ok:
             ctx.beat(f"{tid} review")
-            g = _review_gate(ctx, t, base, test_file, {}) or g
+            rounds = {"reviews": t.get("review_rounds_used", 0)}  # counted per task attempt, across one-shot and repair
+            g = _review_gate(ctx, t, base, test_file, rounds) or g
+            t["review_rounds_used"] = rounds.get("reviews", 0)
         if g.ok:
             t["test_file"] = test_file
         return _done(ctx, t, base, rung, rep.model, g)

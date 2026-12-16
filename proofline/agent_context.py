@@ -158,6 +158,25 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                   guidance=guidance, history=history)
 
 
+def opening_from_pack(ctx, t: dict, test_file: str, pack, why: str = "") -> str:
+    """The opening of a ladder loop rung: the context pack first (its stable prefix keeps the provider's cache warm),
+    then the agent's instructions with their context sections pointing at the pack instead of gathered again, then
+    why the previous rung failed (one line, never its transcript)."""
+    new = [f for f in t.get("new_files") or [] if not (Path(ctx.root) / f).exists()]
+    look = [f for f in list(t.get("files") or []) + list(t.get("new_files") or []) if f not in new]
+    above = "(in the context above)"
+    text = pack.text + "\n\n" + prompt(
+        "agent", task=t.get("title", ""), steps=above, requirements=above,
+        files=", ".join(look) or "(none named; use grep and ls)",
+        new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
+                   if new else ""), test_file=test_file,
+        test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=above, helpers=above,
+        docs=above, repo_map="(use ls and grep)", rules="", guidance="", history="")
+    if why:
+        text += "\n\nThe previous rung failed because: " + " ".join(str(why).split())[:300] + "\n"
+    return text
+
+
 def _short_action(text: str) -> str:
     """An old action without the long file text it carried: the file itself holds that now."""
     if len(text) < 1200:

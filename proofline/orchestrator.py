@@ -35,6 +35,7 @@ def requeue_for_retry(t: dict, human: bool = True, guidance: str | None = None) 
     try counter again and is counted apart; an automatic one counts a retry and starts on the next model.
     Returns the reason given to the model."""
     why = " | ".join(str(n) for n in (t.get("notes") or [])[-2:])[:900]
+    t.pop("blocked_reason", None)
     t.update(status="pending", not_before=0,
              retry_context=f"This task was tried before and did not pass. What went wrong last time: {why}. "
                            "Do not repeat that approach; read the current code again, it may have changed.")
@@ -391,7 +392,7 @@ def requeue_blocked(ctx) -> bool:
     if limit <= 0 or ctx.stop_new_at() - time.time() < need:
         return False
     again = [t for t in st["tasks"] if t["status"] == "blocked" and t.get("auto_retries", 0) < limit
-             and not t.get("split_from")]
+             and not t.get("split_from") and not t.get("blocked_reason")]  # at the Claude cap a retry hits it again
     changed = False
     for t in again:
         n = t.get("auto_retries", 0)

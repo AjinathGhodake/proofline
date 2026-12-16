@@ -209,6 +209,7 @@ class LLM:
         self._tl = threading.local()  # per call: live tag/model and reasoning/loop-cut counts (calls may overlap)
         self._spent = 0.0             # running totals, kept by _log; seeded from the log so a resumed run keeps counting
         self._strong_calls = 0
+        self.tokens_used = 0          # prompt + completion tokens of finished, uncached calls
         self._budget_hit: str | None = None
         self._seed_totals()
 
@@ -237,6 +238,7 @@ class LLM:
         if not isinstance(rec, dict) or not rec.get("ok") or rec.get("cached"):
             return
         self._spent += rec.get("cost_usd") or 0
+        self.tokens_used += (rec.get("prompt_tokens") or 0) + (rec.get("completion_tokens") or 0)
         if rec.get("model") in self.strong_refs():
             self._strong_calls += 1
 

@@ -108,7 +108,8 @@ def review(ctx, t: dict, base: str, test_file: str) -> list[str]:
         if not bad:
             raise Invalid('a "reject" needs at least one problem')
         return [f"[{p.get('kind', '')}] {p.get('file', '')}: {p['problem']} Fix: {p.get('fix', '')}"[:700] for p in bad[:6]]
-    return ask_json(ctx, "review", user, valid, f"{t['id']}-review", tries=2)
+    strong = t.get("core") and t.get("rung") and getattr(ctx.llm, "strong_available", lambda: False)()
+    return ask_json(ctx, "strong" if strong else "review", user, valid, f"{t['id']}-review", tries=2)
 
 
 def _review_gate(ctx, t: dict, base: str, test_file: str, st: dict) -> GateResult | None:
@@ -156,8 +157,8 @@ def _already_satisfied(ctx, t: dict, base: str, test_file: str) -> tuple[str, Ga
     return sha, GateResult(True, "", "", gates.summarize(full or r), full is not None)
 
 
-def _next_model(ctx, ref: str) -> str:
-    refs = list(ctx.llm.models_for("edit")) if hasattr(ctx.llm, "models_for") else []
+def _next_model(ctx, ref: str, role: str = "edit") -> str:
+    refs = list(ctx.llm.models_for(role)) if hasattr(ctx.llm, "models_for") else []
     return refs[(refs.index(ref) + 1) % len(refs)] if ref in refs else ""
 
 
@@ -182,7 +183,10 @@ def _cut_short(e: Exception) -> str:
     return f"internal error: {type(e).__name__}: {e}"[:300]
 
 
-def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
+def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", opening: str | None = None,
+              final: bool = True) -> str:
+    """role: the model chain the loop uses; opening: the first user message instead of opening_message(...);
+    final=False (a ladder rung that is not the last): a blocked end is only recorded, the caller ends the task."""
     tid, attempt_no = t["id"], t.get("attempt_no", 1)
     tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
     max_steps = int(tcfg.get("max_steps", 30))
@@ -193,9 +197,9 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     existed = (Path(ctx.root) / test_file).exists()
     t["attempts"] = t.get("attempts", 0) + 1
     tb = Toolbox(ctx, t, base, test_file)
-    messages = [system(), {"role": "user", "content": opening_message(ctx, t, test_file)}]
+    messages = [system(), {"role": "user", "content": opening or opening_message(ctx, t, test_file)}]
     tpath = Path(ctx.run_dir) / "transcripts" / f"{tid}-a{attempt_no}-loop.json"
-    if t.get("core") and not t.get("start_after") and hasattr(ctx.llm, "models_for"):  # the central rules: the review model
+    if role == "edit" and t.get("core") and not t.get("start_after") and hasattr(ctx.llm, "models_for"):  # the central rules: the review model
         strong, refs = list(ctx.llm.models_for("review"))[:1], list(ctx.llm.models_for("edit"))
         if strong and strong[0] in refs[1:]:
             t["start_after"] = refs[refs.index(strong[0]) - 1]
@@ -216,6 +220,8 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
     def end(status: str, note: str, sha=None) -> str:
         st["ended"] = st["ended"] or note
         record()
+        if status == "blocked" and not final:
+            return status
         return _finish(ctx, t, status, note, sha)
 
     def commit_done(sha: str, g: GateResult, status: str, note: str) -> str:
@@ -236,7 +242,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
             step = st["step"]
             _check_time(deadline)
             ctx.beat(f"{tid} step {step + 1}")
-            rep = ctx.llm.chat("edit", compact(messages, budget, protect_tokens=keep_recent), tag=f"{tid}-s{step}",
+            rep = ctx.llm.chat(role, compact(messages, budget, protect_tokens=keep_recent), tag=f"{tid}-s{step}",
                                cache_salt=f"{tid}:{attempt_no}:{step}", start_after=pin, until=first_action_end)
             st["step"] = step + 1
             if rep.model and rep.model not in models:
@@ -266,7 +272,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                     header = "[invalid reply]"
                     text = f"{header}\n{why}. Reply with one JSON action and nothing else."
                 if invalid >= MAX_INVALID:
-                    ctx.ev.emit("agent.model_switch", task=tid, **{"from": rep.model, "to": _next_model(ctx, rep.model)},
+                    ctx.ev.emit("agent.model_switch", task=tid, **{"from": rep.model, "to": _next_model(ctx, rep.model, role)},
                                 why=f"{invalid} invalid replies in a row")
                     pin, invalid = rep.model, 0
                 obs = Observation(text, ok=False, header=header)
@@ -322,7 +328,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float) -> str:
                                          "cannot work, so do something different]")
                         if refused[key] >= MAX_SAME_REFUSED:
                             refused[key] = 0
-                            ctx.ev.emit("agent.model_switch", task=tid, **{"from": rep.model, "to": _next_model(ctx, rep.model)},
+                            ctx.ev.emit("agent.model_switch", task=tid, **{"from": rep.model, "to": _next_model(ctx, rep.model, role)},
                                         why=f"the same {a.name} was refused {MAX_SAME_REFUSED} times")
                             pin = rep.model
                 if a.note:

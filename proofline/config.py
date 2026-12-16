@@ -80,6 +80,8 @@ DEFAULTS = {
         "max_lost_lines": 20,       # agent worker: a task that shrinks an existing source file by this much is refused
         "whole_file_max_lines": 150,
         "worker": "agent",          # agent (one JSON action per turn, gates on done) | pipeline (the older fixed ladder)
+                                    # | ladder (one-shot, repair, fast loop, strong loop: Claude only when cheaper rungs fail)
+        "core_starts_strong": False,  # ladder worker: core tasks start at the strong loop instead of the one-shot
         "context_tokens": 40000,    # agent worker: older tool results are dropped from the conversation above this size
         "review_rounds": 3,         # agent worker: an independent model (roles.review) must accept the change; at most this
                                     # many reviews per attempt, then it passes with the objection on record. 0 = off
