@@ -87,8 +87,10 @@ DEFAULTS = {
                                     # many reviews per attempt, then it passes with the objection on record. 0 = off
         "max_steps": 30,            # agent worker: model turns per task attempt
         "pack_tokens": 12000,       # context pack for the one-call attempt: at most this many tokens (characters // 4)
-        "keep_recent_tokens": 12000,  # agent worker: only the newest messages worth this much stay whole; older tool results
-                                    # are cleared at every step (0 = clear them only when context_tokens is passed)
+        "keep_recent_tokens": 12000,  # agent worker: once the messages after the cleared ones pass this, older tool results
+                                    # are cleared in one pass down to 60% of it (0 = clear them only when context_tokens is passed)
+        "max_task_tokens": None,    # agent worker: an attempt ends ("task token cap") once its calls' summed prompt tokens
+                                    # pass this; under the ladder worker that escalates to the next rung. None = no cap
         "agent_commands": ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
                            "python -m py_compile"],   # extra command prefixes the agent's `run` action may use
     },

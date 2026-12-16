@@ -168,7 +168,7 @@ def test_project_docs_reach_the_agent_and_respect_the_cap(tmp_path):
     assert "[cut: read docs/domain.md for the rest]" in project_docs(c) and len(project_docs(c)) < 700
 
 
-def test_compaction_moves_in_blocks_so_the_prompt_start_is_stable():
+def test_compaction_keeps_the_cleared_prefix_between_nearby_turns():
     def conv(n):
         return [{"role": "system", "content": "s"}, {"role": "user", "content": "o"}] + [
             {"role": "assistant" if i % 2 == 0 else "user", "content": f"[h{i}]\n" + "x" * 4000} for i in range(n)]
@@ -187,3 +187,37 @@ def test_old_file_rewrites_are_shortened_too():
     assert sum(len(m["content"]) for m in out) // 4 <= 10000
     old = json.loads(out[2]["content"])
     assert old["path"] == "a.ts" and "left out" in old["content"] and out[-2]["content"] == big
+
+
+def test_compaction_clears_once_at_the_threshold_then_holds_the_prefix():
+    """Nothing changes below the budget; crossing it clears old results in one pass down to 60% of it, and the
+    conversation then grows on an unchanged prefix for many turns, so the provider's cache holds."""
+    budget, size = 20000, lambda ms: sum(len(m["content"]) for m in ms) // 4  # noqa: E731
+    msgs, prev, crossed, stable = [sys_msg(), opening()], None, False, 0
+    for i in range(80):
+        msgs = msgs + turn(i, 1600)
+        out = compact(msgs, budget)
+        if not crossed and size(msgs) <= budget:
+            assert out == msgs
+        elif not crossed:
+            crossed = True
+            assert size(out) <= 0.6 * budget
+            assert any(m["content"].endswith("again]") for m in out)
+        elif stable < 10:
+            assert out[:len(prev)] == prev and size(out) <= budget
+            stable += 1
+        prev = out
+    assert crossed and stable == 10
+
+
+def test_keep_recent_tokens_uses_the_same_threshold_rule():
+    msgs, prev, cuts = [sys_msg(), opening()], None, []
+    for i in range(40):
+        msgs = msgs + turn(i, 1600)
+        out = compact(msgs, 10 ** 6, protect_tokens=4000)
+        recent = [m for m in out[2:] if not m["content"].endswith("again]")]
+        assert sum(len(m["content"]) for m in recent) // 4 <= 4000 + 410
+        if prev is not None and out[:len(prev)] != prev:
+            cuts.append(i)
+        prev = out
+    assert cuts and all(b - a >= 3 for a, b in zip(cuts, cuts[1:]))  # cleared in one pass, then held for turns

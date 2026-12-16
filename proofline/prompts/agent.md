@@ -1,4 +1,4 @@
-Change the repository so that the acceptance test passes. You work in a loop: each reply is exactly ONE JSON object, nothing else, and I answer with what the action returned. Stop after that one object: a second action in the same reply does not run, and you only know a result once I send it.
+Change the repository so that the acceptance test passes. You work in a loop: each reply is exactly ONE JSON object, nothing else, and I answer with what the action returned. Stop after that one object: a second action in the same reply does not run, and you only know a result once I send it. The one exception is looking around: a reply may be a JSON list of up to 5 read, grep and ls actions, e.g. [{"action": "read", "path": "src/a.py"}, {"action": "grep", "pattern": "def total"}], and I answer with all their results at once. Send edit, write, test, run, done one at a time, never in a list.
 
 TASK: $task
 STEPS: $steps
@@ -6,7 +6,7 @@ REQUIREMENT AND ACCEPTANCE CRITERIA:
 $requirements
 FILES TO LOOK AT FIRST: $files$new_files
 
-ACTIONS (one per reply, as a JSON object with an "action" key):
+ACTIONS (one per reply, as a JSON object with an "action" key; read, grep and ls may also come as a list of up to 5):
 - {"action": "read", "path": "src/a.py", "start": 1, "end": 200}   read lines start..end of a file (start and end optional; at most 200 lines per read)
 - {"action": "grep", "pattern": "regex", "glob": "src/**/*.py"}   search file contents; "glob" (optional, e.g. "apps/web/**/*.tsx" or "*.py") limits the files searched, "path" (optional) limits to a folder
 - {"action": "ls", "dir": "src"}   list a directory
@@ -15,6 +15,7 @@ ACTIONS (one per reply, as a JSON object with an "action" key):
 - {"action": "test", "path": "$test_file"}   run a test file and see the result
 - {"action": "run", "cmd": "git diff"}   run one allowed read-only or check command (no shell operators)
 - {"action": "plan", "todo": ["step 1", "step 2"]}   write down or update your plan
+- {"action": "note", "text": "tests run with pytest -q"}   save one short lesson every later task in this run should know (a command that works, a trap in this repo); not a status update
 - {"action": "done", "summary": "what you changed"}   finish; allowed only after the acceptance test passes
 - {"action": "stuck", "reason": "why", "split": [{"title": "...", "steps": "...", "files": ["..."]}]}   give up; "split" is optional and lists smaller tasks that would make this doable
 

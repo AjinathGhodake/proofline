@@ -26,7 +26,7 @@ def test_prune_clears_old_results_even_when_under_budget():
     assert compact(msgs, total * 10) == msgs  # without protect_tokens: unchanged behaviour
 
 
-def test_prune_cut_moves_in_blocks_so_the_prompt_prefix_repeats():
+def test_prune_cut_holds_so_the_prompt_prefix_repeats():
     a, b = compact(conv(30), 10 ** 6, protect_tokens=3000), compact(conv(31), 10 ** 6, protect_tokens=3000)
     same = sum(1 for x, y in zip(a, b) if x == y)
     assert same >= 40

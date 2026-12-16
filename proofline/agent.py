@@ -7,7 +7,7 @@ from pathlib import Path
 
 from . import gates
 from .agent_context import _helpers, _package_dir, _read, compact, opening_message, project_docs
-from .agent_tools import Observation, Toolbox, first_action_end, parse_action
+from .agent_tools import Observation, Toolbox, first_action_end, parse_actions
 from .llm import DeadlineHit, LLMError
 from .protocol import ParseError
 from .spec import Invalid, ask_json, prompt, system
@@ -191,6 +191,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
     tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
     max_steps = int(tcfg.get("max_steps", 30))
     keep_recent = int(tcfg.get("keep_recent_tokens") or 0) or None
+    token_cap = int(tcfg.get("max_task_tokens") or 0) or None
     budget = min(int(int(mcfg["context_tokens"]) * 0.8) - int(mcfg["max_tokens"]), int(tcfg.get("context_tokens") or 10 ** 9))
     test_file = guess_test_file(ctx, t, t["files"])
     t["test_file"] = test_file
@@ -205,7 +206,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
             t["start_after"] = refs[refs.index(strong[0]) - 1]
     pin = t.get("start_after")  # kept until the attempt ends, so a resume after a crash starts on the same model
     models: list[str] = []
-    st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False}
+    st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False, "prompt_tokens": 0}
     invalid = 0
     refused: dict[tuple, int] = {}
 
@@ -239,12 +240,18 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
 
     try:
         while st["step"] < max_steps:
+            if token_cap and st["prompt_tokens"] > token_cap:
+                _restore(ctx, base, None)
+                st["ended"] = (f"task token cap: {st['prompt_tokens']} prompt tokens over {st['step']} calls passed "
+                               f"{token_cap}; last failure: {st['last_fail'] or st['last_gate'] or 'none recorded'}")
+                return end("blocked", st["ended"])
             step = st["step"]
             _check_time(deadline)
             ctx.beat(f"{tid} step {step + 1}")
             rep = ctx.llm.chat(role, compact(messages, budget, protect_tokens=keep_recent), tag=f"{tid}-s{step}",
                                cache_salt=f"{tid}:{attempt_no}:{step}", start_after=pin, until=first_action_end)
             st["step"] = step + 1
+            st["prompt_tokens"] += int(rep.prompt_tokens or 0)
             if rep.model and rep.model not in models:
                 models.append(rep.model)
             t["last_model"] = rep.model
@@ -254,7 +261,8 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                 action = "truncated"
             else:
                 try:
-                    a = parse_action(rep.text)
+                    batch = parse_actions(rep.text)
+                    a = batch[0]
                 except ParseError as e:
                     why = str(e)
             if a is None:
@@ -276,6 +284,17 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                                 why=f"{invalid} invalid replies in a row")
                     pin, invalid = rep.model, 0
                 obs = Observation(text, ok=False, header=header)
+            elif len(batch) > 1:  # reads only (parse_actions refuses anything else in a list): all of them, one message
+                invalid = 0
+                ran = [{"action": b.name, **b.args} for b in batch]
+                messages[-1]["content"] = json.dumps(ran, ensure_ascii=False)
+                action, args = "+".join(b.name for b in batch), json.dumps(ran, ensure_ascii=False)[:200]
+                parts = [tb.run(b) for b in batch]
+                header = " ".join(o.header or o.text.splitlines()[0][:120] for o in parts)  # the line a cleared result keeps
+                obs = Observation(header + "\n\n" + "\n\n".join(o.text for o in parts), ok=all(o.ok for o in parts),
+                                  header=header)
+                if batch[-1].note:
+                    obs.text += f"\n[note: {batch[-1].note}]"
             else:
                 invalid = 0
                 # only what ran stays in the conversation: extra actions and made-up results would be believed later

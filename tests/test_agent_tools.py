@@ -68,7 +68,7 @@ def tb_red(tb):
 
 
 def test_actions_listed():
-    assert ACTIONS == ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "done", "stuck")
+    assert ACTIONS == ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "note", "done", "stuck")
 
 
 def test_default_agent_commands():
@@ -381,3 +381,33 @@ def test_edit_that_changes_nothing_is_refused(tb_red):
 def test_edit_shows_the_changed_lines(tb_red):
     o = tb_red.run(Action("edit", {"path": "calc.py", "old": "def add", "new": "def sub(a, b):\n    return a - b\n\n\ndef add"}))
     assert o.ok and "| def sub(a, b):" in o.text and "| def add" in o.text and o.text.startswith(o.header)
+
+
+def test_parse_actions_batches_reads_only():
+    from proofline.agent_tools import parse_actions
+    acts = parse_actions('[{"action":"read","path":"a.py"},{"action":"grep","pattern":"x"},{"action":"ls","dir":"."}]')
+    assert [a.name for a in acts] == ["read", "grep", "ls"] and acts[0].args == {"path": "a.py"}
+    assert [a.name for a in parse_actions('{"action":"edit","path":"a.py","old":"x","new":"y"}')] == ["edit"]
+    for bad in ('[{"action":"read","path":"a.py"},{"action":"edit","path":"a.py","old":"x","new":"y"}]',
+                '[{"action":"done"}]', "[" + ",".join(['{"action":"ls","dir":"."}'] * 6) + "]"):
+        with pytest.raises(ParseError):
+            parse_actions(bad)
+    with pytest.raises(ParseError, match="send edit, write, test, run, done one at a time"):
+        parse_actions('[{"action":"read","path":"a.py"},{"action":"write","path":"b.py","content":""}]')
+
+
+def test_first_action_end_waits_for_the_whole_list():
+    from proofline.agent_tools import first_action_end
+    batch = '[{"action":"read","path":"a.py"}, {"action":"grep","pattern":"x"}]'
+    assert first_action_end(batch) == len(batch)
+    assert first_action_end(batch + '\n[read a.py] made up') == len(batch)
+    for k in range(1, len(batch)):
+        assert first_action_end(batch[:k]) is None
+
+
+def test_note_action(tb):
+    tb.ctx.run_dir = tb.ctx.root.parent / "run"
+    o = tb.run(Action("note", {"text": "tests run with pytest -q"}))
+    assert o.ok and o.text == "noted"
+    assert "tests run with pytest -q" in (Path(tb.ctx.run_dir) / "notes.md").read_text()
+    assert not tb.run(Action("note", {"text": " "})).ok

@@ -531,3 +531,59 @@ def test_new_type_errors_are_refused_and_old_ones_are_not(loop_env):
     loop_env.script(happy() + [write_test_action(SUB_TEST), act(action="stuck", reason="x")])
     assert run_agent(ctx, loop_env.t, base, far_future()) == "blocked"
     assert "done refused: type errors" in loop_env.observations()[4] and "new one" in loop_env.observations()[4]
+
+
+# ---------------------------------------------------------------- batched reads, note, task token cap
+
+def test_a_batch_of_reads_runs_in_one_turn(loop_env):
+    batch = json.dumps([{"action": "read", "path": "calc.py"}, {"action": "grep", "pattern": "add"}])
+    loop_env.script([batch] + happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert len(loop_env.calls) == 6
+    first = loop_env.observations()[0]
+    assert "[read calc.py" in first and "[grep add" in first
+    assert first.splitlines()[0].startswith("[read calc.py") and "[grep add" in first.splitlines()[0]  # kept when cleared
+    said = [m["content"] for m in loop_env.transcript()["messages"] if m["role"] == "assistant"]
+    assert json.loads(said[0]) == json.loads(batch)  # the assistant message is the list of what ran
+
+
+def test_a_batch_holding_an_edit_runs_nothing(loop_env):
+    batch = json.dumps([{"action": "read", "path": "calc.py"}, json.loads(edit_add_subtract())])
+    loop_env.script([batch] + happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    first = loop_env.observations()[0]
+    assert first.startswith("[invalid reply]") and "one at a time" in first and "[read calc.py" not in first
+    assert loop_env.events("agent.step")[0]["action"] == "invalid"
+
+
+def test_note_action_adds_a_run_note(loop_env):
+    loop_env.script([act(action="note", text="tests run with pytest -q")] + happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert "tests run with pytest -q" in (loop_env.ctx.run_dir / "notes.md").read_text()
+    assert loop_env.observations()[0].startswith("noted")
+
+
+@pytest.mark.parametrize("final", [True, False])
+def test_task_token_cap_ends_the_attempt(loop_env, final):
+    loop_env.ctx.cfg["tasks"]["max_task_tokens"] = 1000
+    chat = loop_env.ctx.llm.chat
+
+    def pricey(*a, **k):
+        r = chat(*a, **k)
+        return Reply(text=r.text, model=r.model, latency=0.0, prompt_tokens=600, completion_tokens=5,
+                     finish_reason=r.finish_reason)
+    loop_env.ctx.llm.chat = pricey
+    loop_env.script(happy())
+    notes = list(loop_env.t["notes"])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future(), final=final) == "blocked"
+    assert len(loop_env.calls) == 2
+    assert "task token cap" in loop_env.t["history"][-1]["ended"]
+    assert loop_env.worktree_clean_at_base()
+    if final:
+        assert "task token cap" in loop_env.t["notes"][-1]
+    else:  # a ladder rung: the ladder escalates, nothing is finished here
+        assert loop_env.t["notes"] == notes
+
+
+def test_no_task_token_cap_by_default():
+    assert DEFAULTS["tasks"]["max_task_tokens"] is None

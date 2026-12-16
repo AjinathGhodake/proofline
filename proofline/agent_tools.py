@@ -11,13 +11,15 @@ import unicodedata
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import gates
-from .protocol import ParseError, extract_json, fuzzy_replace, safe_rel
+from . import gates, notes
+from .protocol import ParseError, extract_json, fuzzy_replace, safe_rel, strip_think
 from .toolchain import is_test_path
 from .util import trim_output
 from .worker import _green, env_hint, phantom_imports
 
-ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "done", "stuck")
+ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "note", "done", "stuck")
+BATCH_ACTIONS = ("read", "grep", "ls")
+MAX_BATCH = 5
 READ_LINES = 200
 GREP_MAX = 50
 LS_MAX = 200
@@ -61,6 +63,40 @@ def parse_action(text: str) -> Action:
     return Action(name, args, note)
 
 
+def _batch_start(text: str, start: int = 0) -> int | None:
+    """Where a JSON list of action objects starts, when the reply's first object opens one; else None."""
+    j = text.find("{", start)
+    k = text.rfind("[", start, j) if j >= 0 else -1
+    if k < 0 or text[k + 1:j].strip() or not re.match(r'\{\s*"action"', text[j:]):
+        return None
+    return k
+
+
+def parse_actions(text: str) -> list[Action]:
+    """A single action object as parse_action reads it, or a JSON list of up to MAX_BATCH read/grep/ls actions."""
+    t = strip_think(text)
+    k = _batch_start(t)
+    if k is None:
+        return [parse_action(text)]
+    try:
+        items, end = json.JSONDecoder(strict=False).raw_decode(t, k)
+    except ValueError:
+        return [parse_action(text)]
+    if not isinstance(items, list):
+        return [parse_action(text)]
+    names = [str(o.get("action")).strip().lower() if isinstance(o, dict) else "" for o in items]
+    if not items or any(n not in BATCH_ACTIONS for n in names):
+        raise ParseError("a list of actions may hold only read, grep and ls; send edit, write, test, run, done one at a time")
+    if len(items) > MAX_BATCH:
+        raise ParseError(f"a list holds at most {MAX_BATCH} read, grep or ls actions; send fewer")
+    acts = [Action(n, {k2: v for k2, v in o.items() if k2 != "action"}) for n, o in zip(names, items)]
+    extra = _count_actions(t[end:])
+    if extra:
+        acts[-1].note = (f"your reply held {extra} more action(s) after this list; they did not run. Only these results "
+                         "are real: send the next action now")
+    return acts
+
+
 def first_action_end(text: str) -> int | None:
     """Where the first complete action object ends, or None while it is still being written. Used to stop the stream
     there: a model left to run on writes further actions and makes up their results."""
@@ -69,6 +105,14 @@ def first_action_end(text: str) -> int | None:
     if "<think>" in low[start:]:
         return None
     dec, i = json.JSONDecoder(strict=False), text.find("{", start)
+    k = _batch_start(text, start)
+    if k is not None:  # a list of actions: cut after the whole list, not after its first element
+        try:
+            obj, end = dec.raw_decode(text, k)
+        except ValueError:
+            return None
+        if isinstance(obj, list):
+            return end
     while i >= 0:
         try:
             obj, end = dec.raw_decode(text, i)
@@ -485,6 +529,13 @@ class Toolbox:
         res = self.ctx.sh(shlex.join(argv), timeout=RUN_TIMEOUT_S)
         header = f"[run {shlex.join(argv)[:80]} exit {res.code}]"
         return Observation(header + "\n" + _capped(res.out), ok=res.code == 0 and not res.timed_out, header=header)
+
+    def _note(self, args: dict) -> Observation:
+        text = " ".join(str(args.get("text") or "").split())
+        if not text:
+            return self._bad("'text' (one short lesson for the rest of the run) is required")
+        notes.add(self.ctx.run_dir, text)
+        return Observation("noted", header="noted")
 
     def _plan(self, args: dict) -> Observation:
         todo = args.get("todo")

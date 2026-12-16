@@ -189,38 +189,35 @@ def _short_action(text: str) -> str:
                        for k, v in obj.items()}, ensure_ascii=False) if isinstance(obj, dict) else text
 
 
-PRUNE_BLOCK = 6
+def _cleared(m: dict) -> str:
+    """A message as it stands once cleared: an action without its long file text, a result reduced to its header."""
+    if m["role"] == "assistant":
+        return _short_action(m["content"])
+    if m["content"].endswith(STUB):
+        return m["content"]
+    return f"{m['content'].splitlines()[0] if m['content'] else ''} {STUB}"
 
 
-def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6, protect_tokens: int | None = None) -> list[dict]:
-    """Keep the system and opening messages and the last `keep_last` verbatim; stub older observations, oldest first,
-    until the estimated size (characters // 4) fits the budget.
-    With `protect_tokens` (the way OpenCode prunes), old tool results are also cleared whatever the total size: only
-    the newest messages worth `protect_tokens` stay whole. The cut moves in blocks of PRUNE_BLOCK messages, so the
-    start of the prompt stays the same for several calls and the provider's cache can be used."""
-    out = [dict(m) for m in messages]
-    size = lambda: sum(len(m["content"]) for m in out) // 4  # noqa: E731
-    if protect_tokens:
-        tail, cut = 0, len(out)
-        while cut > 2 and tail < protect_tokens:
-            cut -= 1
-            tail += len(out[cut]["content"]) // 4
-        cut = 2 + ((cut - 2) // PRUNE_BLOCK) * PRUNE_BLOCK
-        cut = min(cut, max(2, len(out) - keep_last))
-        for i in range(2, cut):
-            m = out[i]
-            if m["role"] == "assistant":
-                out[i] = {**m, "content": _short_action(m["content"])}
-            elif not m["content"].endswith(STUB):
-                out[i] = {**m, "content": f"{m['content'].splitlines()[0] if m['content'] else ''} {STUB}"}
-    for i in range(2, max(2, len(out) - keep_last)):
-        if size() <= budget_tokens and (i - 2) % 12 == 0:  # in blocks, so the start of the prompt stays the same for
-            break                                          # several calls and the provider's cache can be used
-        m = out[i]
-        if m["role"] == "assistant":
-            out[i] = {**m, "content": _short_action(m["content"])}
+def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6, protect_tokens: int | None = None,
+            low_water: float = 0.6) -> list[dict]:
+    """Keep the system and opening messages and the last `keep_last` verbatim. Nothing changes while the conversation
+    is under `budget_tokens` (size estimated as characters // 4); once it goes over, old tool results are cleared,
+    oldest first, in one pass down to `low_water * budget_tokens`. The cleared messages then stay the same while the
+    conversation grows back to the budget, many turns, so the provider's cache holds that prefix.
+    With `protect_tokens` (tasks.keep_recent_tokens) the same rule also applies to the messages after the cleared
+    ones, with it as the budget, whatever the total size.
+    The result depends only on `messages`: where the cut stood after each earlier turn is worked out again by
+    replaying the conversation turn by turn, so no state is kept between calls."""
+    full = [len(m["content"]) for m in messages]
+    short = full[:2] + [len(_cleared(m)) for m in messages[2:]]
+    cut = 2
+    for n in range(3, len(messages) + 1):  # the conversation as it was when it held n messages
+        limit = max(2, n - keep_last)
+        recent = lambda: sum(full[cut:n]) // 4  # noqa: E731
+        total = lambda: (sum(full[:2]) + sum(short[2:cut])) // 4 + recent()  # noqa: E731
+        if total() <= budget_tokens and not (protect_tokens and recent() > protect_tokens):
             continue
-        if m["content"].endswith(STUB):
-            continue
-        out[i] = {**m, "content": f"{m['content'].splitlines()[0] if m['content'] else ''} {STUB}"}
-    return out
+        while cut < limit and (total() > low_water * budget_tokens
+                               or (protect_tokens and recent() > low_water * protect_tokens)):
+            cut += 1
+    return [dict(m) if i < 2 or i >= cut else {**m, "content": _cleared(m)} for i, m in enumerate(messages)]
