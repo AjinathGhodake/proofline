@@ -1,5 +1,8 @@
 import time
 
+import pytest
+
+from proofline import gates, oneshot
 from proofline.llm import LLMError
 from proofline.oneshot import run_oneshot
 from proofline.pack import build
@@ -49,9 +52,17 @@ def test_a_test_green_at_base_is_refused(loop_env):
     assert loop_env.worktree_clean_at_base()
 
 
-def test_the_code_goes_in_only_after_the_test_ran_red(loop_env):
+def test_the_code_goes_in_only_after_the_test_ran_red(loop_env, monkeypatch):
+    seen, real = [], gates.run_tests
+
+    def spy(ctx, files=None, timeout=None):
+        seen.append((files, (loop_env.repo / "calc.py").read_text()))
+        return real(ctx, files, timeout)
+    monkeypatch.setattr(gates, "run_tests", spy)
     g, _ = _run(loop_env, file_block("tests/test_sub.py", SUB_TEST) + "\n" + BAD_CODE)
     assert not g.ok and g.reason == "acceptance test red"
+    files, calc_at_red_run = seen[0]
+    assert files == ["tests/test_sub.py"] and "def subtract" not in calc_at_red_run
     assert loop_env.worktree_clean_at_base()
 
 
@@ -100,4 +111,38 @@ def test_repair_keeps_the_first_two_messages_and_adds_the_gate_output(loop_env):
 def test_an_edit_on_the_placeholder_path_is_refused(loop_env):
     g, _ = _run(loop_env, GOOD + "\n" + file_block("path/to/file.ext", "x = 1\n"))
     assert not g.ok and g.reason == "edits did not apply"
+    assert loop_env.worktree_clean_at_base()
+
+
+def test_rewriting_an_existing_test_is_not_an_acceptance_test(loop_env):
+    weakened = "import calc\n\n\ndef test_sub():\n    assert calc.subtract(3, 1) == 2\n"
+    g, _ = _run(loop_env, file_block("tests/test_calc.py", weakened) + "\n" + SUB_CODE)
+    assert not g.ok and g.reason == "no acceptance test"
+    assert loop_env.worktree_clean_at_base()
+
+
+def test_an_existing_test_weakened_next_to_a_new_test_fails_the_guard(loop_env):
+    weakened = "from calc import add\n\n\ndef test_add():\n    pass\n"
+    g, _ = _run(loop_env, GOOD + "\n" + file_block("tests/test_calc.py", weakened))
+    assert not g.ok and g.reason == "guard"
+    assert loop_env.worktree_clean_at_base()
+
+
+def test_repair_after_another_test_path_keeps_the_prefix(loop_env):
+    first = file_block("tests/test_subtract.py", SUB_TEST) + "\n" + BAD_CODE
+    g, _ = _run(loop_env, first)
+    assert not g.ok
+    g2, _ = _run(loop_env, file_block("tests/test_subtract.py", SUB_TEST) + "\n" + SUB_CODE, repair=g.feedback)
+    assert g2.ok is True, g2
+    one, two = loop_env.calls
+    assert two["messages"][:2] == one["messages"][:2]
+    assert loop_env.t["test_file"] == "tests/test_subtract.py"
+
+
+def test_an_exception_after_the_first_write_restores_the_tree(loop_env, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("gate crashed")
+    monkeypatch.setattr(oneshot, "check_gates", boom)
+    with pytest.raises(RuntimeError):
+        _run(loop_env, GOOD)
     assert loop_env.worktree_clean_at_base()

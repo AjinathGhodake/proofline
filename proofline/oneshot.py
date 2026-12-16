@@ -18,13 +18,18 @@ def run_oneshot(ctx, t: dict, base: str, deadline: float, pack: Pack, repair: st
     is back at base. repair = the gate output of the previous reply, which is sent back after it (same prefix)."""
     tid, attempt_no = t["id"], t.get("attempt_no", 1)
     rung = "repair" if repair else "oneshot"
-    test_file = guess_test_file(ctx, t, t["files"])
-    t["test_file"] = test_file
-    messages = [system(), {"role": "user", "content": pack.text + "\n\n" + prompt(
-        "oneshot", test_file=test_file, framework=ctx.tc.get("framework"))}]
-    if repair:
-        if not t.get("oneshot_reply"):
+    if repair:  # the same first two messages as the one-shot call, so the provider's cache hits
+        if not (t.get("oneshot_reply") and t.get("oneshot_user")):
             return _fail("no reply to repair", "the repair rung needs the reply of an earlier one-shot call")
+        test_file = t["test_file"]
+        user = t["oneshot_user"]
+    else:
+        test_file = guess_test_file(ctx, t, t["files"])
+        t["test_file"] = test_file
+        user = t["oneshot_user"] = pack.text + "\n\n" + prompt("oneshot", test_file=test_file,
+                                                                framework=ctx.tc.get("framework"))
+    messages = [system(), {"role": "user", "content": user}]
+    if repair:
         messages += [{"role": "assistant", "content": t["oneshot_reply"]},
                      {"role": "user", "content": f"That change failed the gates:\n{repair}\n\nReply again with the "
                                                  "complete test and code change as edit blocks, fixed."}]
@@ -49,39 +54,49 @@ def run_oneshot(ctx, t: dict, base: str, deadline: float, pack: Pack, repair: st
     if vague:
         return _done(ctx, t, base, rung, rep.model, _fail("edits did not apply", "edit blocks without a real file path: "
                                                           + ", ".join(repr(v) for v in vague[:5])))
-    tests = [e for e in edits if is_test_path(e.path)]
-    code = [e for e in edits if not is_test_path(e.path)]
-    if not tests:
-        return _done(ctx, t, base, rung, rep.model, _fail("no acceptance test", f"the reply has no test edit: write the "
-                                                                                f"acceptance test in {test_file} first"))
-    paths = list(dict.fromkeys(e.path for e in tests))
-    if test_file not in paths:  # the model named another test file: that one is the acceptance test
-        test_file = t["test_file"] = paths[0]
+    # the acceptance test is a NEW test file: an existing test edited here gets no allowance from the gates
+    new_tests = [e for e in edits if is_test_path(e.path) and not ctx.git("ls-tree", "--name-only", base, "--",
+                                                                            e.path, check=False).strip()]
+    paths = list(dict.fromkeys(e.path for e in new_tests))
+    if not paths:
+        return _done(ctx, t, base, rung, rep.model, _fail("no acceptance test", f"the reply has no new test file: write "
+                                                                                f"the acceptance test in {test_file}"))
+    if test_file not in paths:  # the model named another new test file: that one is the acceptance test
+        test_file = paths[0]
+    tests = [e for e in new_tests if e.path == test_file]
+    rest = [e for e in edits if not any(e is x for x in tests)]
     tb = Toolbox(ctx, t, base, test_file)
-    applied, errs = apply_edits(ctx.root, tests)
-    if errs:
-        return _done(ctx, t, base, rung, rep.model, _fail("edits did not apply", "\n".join(errs[:10])))
-    tb.changed = list(applied)
-    obs = tb.run(Action("test", {}))  # classifies the run as the agent loop does: red_seen / already_green / snapshot
-    if tb.already_green:
-        return _done(ctx, t, base, rung, rep.model, _fail("test passes before the change", f"the acceptance test passes "
-                                                          f"before any code change, so it does not test the task:\n{obs.text}"))
-    if not tb.red_seen:
-        return _done(ctx, t, base, rung, rep.model, _fail("test did not load", obs.text))
-    applied, errs = apply_edits(ctx.root, code)
-    if errs:
-        return _done(ctx, t, base, rung, rep.model, _fail("edits did not apply", "\n".join(errs[:10])))
-    tb.changed += [p for p in applied if p not in tb.changed]
-    g = check_gates(ctx, t, base, tb)
-    if g.ok:
-        ctx.beat(f"{tid} review")
-        g = _review_gate(ctx, t, base, test_file, {}) or g
-    return _done(ctx, t, base, rung, rep.model, g)
+    try:
+        applied, errs = apply_edits(ctx.root, tests)
+        if errs:
+            return _done(ctx, t, base, rung, rep.model, _fail("edits did not apply", "\n".join(errs[:10])))
+        tb.changed = list(applied)
+        obs = tb.run(Action("test", {}))  # classifies the run as the agent loop does: red_seen / already_green / snapshot
+        if tb.already_green:
+            return _done(ctx, t, base, rung, rep.model, _fail("test passes before the change", "the acceptance test "
+                         f"passes before any code change, so it does not test the task:\n{obs.text}"))
+        if not tb.red_seen:
+            return _done(ctx, t, base, rung, rep.model, _fail("test did not load", obs.text))
+        applied, errs = apply_edits(ctx.root, rest)
+        if errs:
+            return _done(ctx, t, base, rung, rep.model, _fail("edits did not apply", "\n".join(errs[:10])))
+        tb.changed += [p for p in applied if p not in tb.changed]
+        g = check_gates(ctx, t, base, tb)
+        if g.ok:
+            ctx.beat(f"{tid} review")
+            g = _review_gate(ctx, t, base, test_file, {}) or g
+        if g.ok:
+            t["test_file"] = test_file
+        return _done(ctx, t, base, rung, rep.model, g)
+    except BaseException:
+        _restore(ctx, base, None)
+        raise
 
 
 def _done(ctx, t: dict, base: str, rung: str, model: str, g: GateResult) -> GateResult:
     if g.ok:
         t.pop("oneshot_reply", None)
+        t.pop("oneshot_user", None)
     else:
         _restore(ctx, base, None)
     ctx.ev.emit(f"task.{rung}", task=t["id"], model=model, ok=g.ok, reason=g.reason)
