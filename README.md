@@ -25,7 +25,7 @@ cp factory.example.yaml factory.yaml   # then edit repo, brief, models
 | baseline | Detects the toolchain (Python, Node, Java Maven/Gradle, Go), installs, runs the suite twice and quarantines pre-existing and flaky failures | no |
 | spec | Turns the brief into `R1..Rn` requirements with WHEN/THEN acceptance criteria. Falls back to the brief's bullets if the model fails | yes, schema-checked |
 | plan | Small tasks (1-3 files, one behaviour), with paths checked against the real repo | yes, schema-checked |
-| tasks | For each task, the agent loop (`tasks.worker: agent`, the default): the model sends one JSON action per turn (read, grep, write the test, edit, run the test, done) for up to `tasks.max_steps` turns; the gates decide when it is done. `tasks.worker: pipeline` keeps the older fixed ladder: pick files from a closed menu, write a failing test first, then edit | yes |
+| tasks | For each task, the agent loop (`tasks.worker: agent`, the default): the model sends one JSON action per turn (read, grep, write the test, edit, run the test, done) for up to `tasks.max_steps` turns; the gates decide when it is done. `tasks.worker: pipeline` keeps the older fixed ladder: pick files from a closed menu, write a failing test first, then edit. `tasks.worker: ladder` climbs cheap to costly: one call to the `fast` model over a prebuilt context pack (code index, nearest test, run notes), one repair call, the agent loop on `fast`, the agent loop on `strong` (Claude), then blocked; `models.max_usd` / `models.max_strong_calls` stop Claude use for the rest of the run | yes |
 | gates | Syntax check, anti-cheat guard (no deleted tests, skip markers, lockfile/CI/.env edits, secrets, huge diffs), hollow work (existing code thrown away, dead controls, components nothing shows), new type errors (`exec.typecheck`), the acceptance test, the full suite against the baseline, lint | no |
 | review | Agent loop, when `models.roles.review` is set: another model reads the change against the requirement and the project's docs (`context.docs_globs`) and sends back concrete defects, up to `tasks.review_rounds` times. Tasks the planner marks `core` are built by that model | yes, schema-checked |
 | retry ladder | Pipeline worker: attempt 2 gets the exact failure; attempt 3 re-locates files and rewrites whole files; then the task is blocked and reverted. Either worker: when the queue is empty and time is left, a blocked task is escalated automatically, first retried (the agent loop starts on the next model), then split into 2-3 smaller chained sub-tasks; those sub-tasks get no further automatic retries | yes |
@@ -71,6 +71,12 @@ proofline/
   orchestrator.py  state machine, checkpoints, change requests, final gate, finalize
   agent.py         one task as an agent loop: one JSON action per turn, gates on done
   worker.py        one task, pipeline worker: localize, test-first, edit, gates, retry ladder
+  ladder.py        one task, ladder worker: one-shot, repair, fast loop, strong loop, blocked at the Claude cap
+  oneshot.py       one cheap call over the pack: test applied and proven red, then the code, then the gates
+  index.py         code index (symbols, imports, test map, keyword search), no LLM
+  pack.py          per-task context pack: stable prefix first, hard token budget
+  notes.py         run notes: short lessons shared by every later task
+  bench.py         one summary row per run (`proofline benchrow`, `scripts/bench.sh`)
   messages.py      reads each human message for intent; answers questions
   llm.py           OpenAI-compatible client: allowlist, backoff, breaker, fallback, cache, call log
   protocol.py      JSON salvage, SEARCH/REPLACE + FILE blocks, fuzzy apply

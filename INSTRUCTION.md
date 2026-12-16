@@ -33,7 +33,7 @@ Edit `factory.yaml`:
 | `report.floor.url` | The status board URL (`http://SERVER:8787/v1/events`); the token goes in `FACTORY_TOKEN` |
 | `browser.url`, `browser.serve` | Where the web app answers and the command that starts it, for the browser check |
 | `ask.wait_s` | How long the factory waits for a person to answer its questions (0 = it decides alone and writes it down) |
-| `tasks.worker` | `agent` (default: the model works a task in turns, one JSON action each, up to `tasks.max_steps`) or `pipeline` (the older fixed ladder) |
+| `tasks.worker` | `agent` (default: the model works a task in turns, one JSON action each, up to `tasks.max_steps`), `pipeline` (the older fixed ladder) or `ladder` (cheap one-shot first, then repair, `fast` loop, `strong` loop; see `factory.ladder.example.yaml`) |
 
 Check it, and check the model:
 
@@ -96,3 +96,7 @@ sh <repo>/factory-logs/verify.sh    # re-checks the event chain and the manifest
 ```
 
 Everything the factory did is in the target repo: commits authored by `Proofline Factory`, `FACTORY.md`, the README section, and `factory-logs/` (events, model calls, prompts and replies, requirement history).
+
+## Benchmark
+
+`scripts/bench.sh <config> <sha> <label>` runs one benchmark: a fresh branch `bench-<timestamp>` at `<sha>` in `run.repo` (refused if that tree is dirty), a fresh run dir, `./run.sh`, then one row appended to `docs/bench.md` (`proofline benchrow`). Set `models.max_usd` in the config so a run cannot overspend, `run.push: false` so bench branches stay local, and avoid the scheduled sync slots on the same Claude login.

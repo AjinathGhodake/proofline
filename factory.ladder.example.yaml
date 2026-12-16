@@ -1,0 +1,92 @@
+# Ladder worker: DeepSeek/Qwen through OpenRouter do the work, Claude (claude -p) plans and takes what they cannot.
+# Copy to factory.ladder.yaml and fill repo, brief, exec. max_usd / max_strong_calls stop Claude use for the rest of the run.
+run:
+  repo: ../target
+  brief: ./BRIEF.md
+  push: false
+  remote: origin
+  budget_minutes: 100
+  stop_new_tasks_min: 10
+  final_gate_min: 6
+  force_finalize_min: 3
+models:
+  endpoints:
+  - name: cc
+    kind: claude_code
+    blocks: true
+    command: claude
+    timeout_s: 300
+    retries: 2
+  - name: openrouter
+    base_url: https://openrouter.ai/api/v1
+    api_key_file: ~/.proofline-openrouter-key
+    timeout_s: 90
+    retries_before_fallback: 2
+    extra_body:
+      provider:
+        sort: throughput
+  roles:
+    fast: &id001
+    - openrouter/deepseek/deepseek-v4.1-flash
+    - openrouter/qwen/qwen3-coder-next
+    edit: *id001
+    strong:
+    - cc/sonnet
+    - cc/opus
+    plan:
+    - cc/sonnet
+    review:
+    - openrouter/deepseek/deepseek-v4-pro
+  strict_roles: true
+  max_concurrency: 2
+  timeout_s: 300
+  max_tokens: 8000
+  context_tokens: 131072
+  max_usd: 5
+  max_strong_calls: 40
+exec:
+  mode: docker
+  image: node:24
+  docker_context: default
+  docker_args: --network host --user 1000:1000 -e HOME=/tmp -e npm_config_store_dir=/tmp/pnpm-store
+    -e PATH=/tmp/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
+  install: mkdir -p /tmp/bin && corepack enable --install-directory /tmp/bin && CI=1
+    pnpm install --frozen-lockfile --config.@coditas-ai:registry=http://127.0.0.1:8099/
+    && pnpm db:reset
+  test: auto
+  test_one: auto
+  lint: auto
+cr:
+  gh_repo: null
+  inbox: ~/proofline-inbox
+  poll_s: 15
+  expect_count: 0
+  wait_for_cr: false
+ask:
+  wait_s: 0
+browser:
+  url: null
+tasks:
+  max_attempts: 3
+  max_minutes: 15
+  max_tasks: 12
+  max_steps: 20
+  keep_recent_tokens: 10000
+  review_rounds: 2
+  worker: ladder
+report:
+  title: Proofline run report
+  team: ''
+context:
+  rules_globs:
+  - '*/*/node_modules/@coditas-ai/sunset-ui/llms.txt'
+  - '*/node_modules/@coditas-ai/sunset-ui/llms.txt'
+  - node_modules/@coditas-ai/sunset-ui/llms.txt
+  component_docs_globs:
+  - '*/*/node_modules/@coditas-ai/sunset-ui/agents/components'
+  - '*/node_modules/@coditas-ai/sunset-ui/agents/components'
+  - node_modules/@coditas-ai/sunset-ui/agents/components
+  docs_max_chars: 10000
+  rules_max_chars: 6000
+  component_docs_max: 3
+  component_doc_max_chars: 2500
