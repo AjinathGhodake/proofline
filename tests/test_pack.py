@@ -1,0 +1,111 @@
+import subprocess
+from pathlib import Path
+
+import pytest
+
+from proofline import notes
+from proofline.config import DEFAULTS
+from proofline.index import build as build_index
+from proofline.pack import build
+from proofline.repo import list_files
+
+
+class Ctx:
+    def __init__(self, root, run_dir):
+        self.root = Path(root)
+        self.run_dir = Path(run_dir)
+        self.cfg = {"exec": {}, "tasks": dict(DEFAULTS["tasks"]), "context": {"docs_globs": ["README.md"]}}
+        self.state = {"requirements": [{"id": "R1", "text": "Subtract two numbers", "acceptance": ["3-1 is 2"]}]}
+        self.index = None
+
+    def files(self):
+        return list_files(self.root)
+
+
+def _w(root, rel, text):
+    p = Path(root) / rel
+    p.parent.mkdir(parents=True, exist_ok=True)
+    p.write_text(text)
+
+
+@pytest.fixture
+def ctx(tmp_path):
+    r = tmp_path / "repo"
+    _w(r, "README.md", "# Calc\nA small calculator.\n")
+    _w(r, "calc.py", "def add(a, b):\n    return a + b\n")
+    _w(r, "stats.py", "def mean(xs):\n    return sum(xs) / len(xs)\n")
+    _w(r, "huge.py", "x = 1\n" * 14000)
+    _w(r, "tests/test_calc.py", "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n")
+    subprocess.run("git init -q && git add -A", shell=True, cwd=r, check=True)
+    c = Ctx(r, tmp_path / "run")
+    c.run_dir.mkdir()
+    c.index = build_index(r, c.files())
+    return c
+
+
+def _task(**kw):
+    return {"title": "Add subtract", "steps": "write subtract", "req_ids": ["R1"], "files": ["calc.py"], "new_files": [], **kw}
+
+
+def test_prefix_is_identical_across_tasks_and_pack_fits(ctx):
+    notes.add(ctx.run_dir, "run tests with pytest -q")
+    a = build(ctx, _task(), 12000)
+    b = build(ctx, _task(title="Mean of a list", steps="fix mean", files=["stats.py"], guidance=["be brief"]), 12000)
+    assert a.prefix == b.prefix and a.prefix.startswith("PROJECT DOCS:") and "run tests with pytest -q" in a.prefix
+    assert a.text.startswith(a.prefix) and b.text.startswith(b.prefix)
+    assert a.text != b.text and "def mean" in b.text and "def add" in a.text
+    assert a.fits and a.files == ["calc.py"] and len(a.text) // 4 <= 12000
+    assert "tests/test_calc.py" in a.text and "CODE INDEX" in a.text
+
+
+def test_pack_works_without_index(ctx):
+    ctx.index = None
+    p = build(ctx, _task(), 12000)
+    assert p.fits and "CODE INDEX" not in p.text and "def add" in p.text
+
+
+def test_prefix_changes_only_when_notes_change(ctx):
+    before = build(ctx, _task(), 12000).prefix
+    assert build(ctx, _task(files=["stats.py"]), 12000).prefix == before
+    notes.add(ctx.run_dir, "use python -m pytest")
+    assert build(ctx, _task(), 12000).prefix != before
+
+
+def test_big_target_does_not_fit(ctx):
+    p = build(ctx, _task(files=["huge.py"]), 12000)
+    assert p.fits is False and len(p.text) // 4 <= 12000
+
+
+def test_more_than_three_new_files_does_not_fit(ctx):
+    assert build(ctx, _task(new_files=["a.py", "b.py", "c.py", "d.py"]), 12000).fits is False
+    assert build(ctx, _task(new_files=["a.py", "b.py", "c.py"]), 12000).fits is True
+
+
+def test_notes_dedupe_and_cap(tmp_path):
+    notes.add(tmp_path, "Use  pytest -q")
+    notes.add(tmp_path, "use pytest -q")
+    assert (tmp_path / "notes.md").read_text().count("\n") == 1
+    assert notes.read(tmp_path) == "- Use pytest -q"
+    for i in range(300):
+        notes.add(tmp_path, f"note number {i} " + "word " * 10)
+    notes.add(tmp_path, "use pytest -q")
+    out = notes.read(tmp_path, 1500)
+    assert len(out) // 4 <= 1500 and "Use pytest -q" in out and "note number 0 " not in out
+
+
+def test_resume_rebuilds_a_stale_index(tmp_path):
+    from proofline.config import deep_merge
+    from proofline.orchestrator import Ctx as RealCtx
+    r = tmp_path / "repo"
+    _w(r, "a.py", "def one():\n    pass\n")
+    subprocess.run("git init -q && git add -A", shell=True, cwd=r, check=True)
+    cfg = deep_merge(DEFAULTS, {"run": {"repo": str(r), "run_dir": str(tmp_path / "run")}})
+    first = RealCtx(cfg)
+    assert first.index is None  # fresh run: the baseline phase builds it
+    first.state.update(phase="spec", baseline={"passed": 1})
+    first.save()
+    _w(r, "a.py", "def two():\n    pass\n")
+    subprocess.run("git add -A", shell=True, cwd=r, check=True)
+    (tmp_path / "run" / "index.json").write_text('{"version": 1, "files": {"a.py": {"symbols": [["one", "function", 1, 2]], "imports": [], "ids": [], "terms": {}}}}')
+    again = RealCtx(cfg)
+    assert [s.name for s in again.index.symbols("a.py")] == ["two"]
