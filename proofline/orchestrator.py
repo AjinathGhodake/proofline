@@ -751,12 +751,16 @@ def checkpoint(ctx: Ctx, verified: bool = False) -> bool:
 def phase_tasks(ctx: Ctx, watcher):
     st = ctx.state
     ctx.ev.emit("phase.tasks", pending=sum(1 for t in st["tasks"] if t["status"] == "pending"))
+    resumed = False
     for t in st["tasks"]:  # resume after a crash mid-task
         if t["status"] == "running":
             ctx.git.reset_to(t.get("base") or st["last_green_sha"])
             t["status"] = "pending"
             t["resuming"] = True
             ctx.ev.emit("task.resumed", task=t["id"])
+            resumed = True
+    if resumed:  # Ctx() indexed the crashed task's half-made edits: index the reset tree instead
+        index_build(ctx)
     with ctx.lock:  # change requests detected or half-applied before a crash are applied again
         half = [c for c in st["crs"] if c.get("status") == "applying"]
         st["crs"] = [c for c in st["crs"] if c.get("status") != "applying"]

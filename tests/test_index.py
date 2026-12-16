@@ -113,3 +113,32 @@ def test_one_bad_file_is_skipped_not_fatal(repo, monkeypatch):
     idx = build(root, files)
     assert idx.symbols("src/calc.py") == [] and "src/calc.py" not in idx
     assert [s.name for s in idx.symbols("src/calc2.ts")] == ["add"]
+
+
+def test_resume_rebuilds_the_index_from_the_reset_tree(tmp_path):
+    """A crash mid-task leaves half-made edits: Ctx() indexes them, so the resume must index the base tree again."""
+    import json
+    import time
+    from types import SimpleNamespace
+    from proofline import orchestrator as o
+    from proofline.config import DEFAULTS, deep_merge
+    from tests.test_agent_loop import _git
+    root, run = tmp_path / "repo", tmp_path / "run"
+    _w(root, "calc.py", "def add(a, b):\n    return a + b\n")
+    _git(root, "init", "-q", "-b", "main")
+    _git(root, "add", "-A")
+    _git(root, "commit", "-qm", "base")
+    base = _git(root, "rev-parse", "HEAD").strip()
+    _w(root, "calc.py", "def add(a, b):\n    return a + b\n\n\ndef half_done(a):\n    return a\n")  # the abandoned edits
+    _w(root, "scratch.py", "def abandoned():\n    pass\n")
+    t = {"id": "T01", "title": "t", "status": "running", "base": base, "files": ["calc.py"], "notes": []}
+    run.mkdir()
+    (run / "state.json").write_text(json.dumps({"phase": "tasks", "baseline": {"failing": []}, "tasks": [t],
+                                                "crs": [], "cr_pending": [], "last_green_sha": base}))
+    ctx = o.Ctx(deep_merge(DEFAULTS, {"run": {"repo": str(root), "run_dir": str(run)}}))
+    ctx.ev.quiet = True
+    assert "half_done" in [s.name for s in ctx.index.symbols("calc.py")]  # what Ctx() saw before the reset
+    ctx.stop_new_at = lambda: time.time() - 1
+    o.phase_tasks(ctx, SimpleNamespace(drain=lambda: [], q=None))
+    assert ctx.state["tasks"][0]["status"] == "pending"
+    assert [s.name for s in ctx.index.symbols("calc.py")] == ["add"] and "scratch.py" not in ctx.index
