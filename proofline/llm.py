@@ -107,6 +107,21 @@ class RateLimited(Exception):
         self.cool_s = cool_s
 
 
+def usage_fields(usage: dict, ref: str, prices: dict, cost: float | None = None) -> dict:
+    """Cache reads and cost of one call, whichever endpoint reported them. The cost is what the endpoint said
+    (OpenRouter `cost`, Claude Code `total_cost_usd`), else the price table's estimate; None when neither exists."""
+    d = usage.get("prompt_tokens_details") or {}
+    read = int(d.get("cached_tokens") or usage.get("prompt_cache_hit_tokens") or usage.get("cache_read_input_tokens") or 0)
+    write = int(d.get("cache_write_tokens") or usage.get("cache_creation_input_tokens") or 0)
+    if cost is None and isinstance(usage.get("cost"), (int, float)):
+        cost = float(usage["cost"])
+    pr = prices.get(ref)
+    if cost is None and pr and usage:
+        fresh = max(0, int(usage.get("prompt_tokens") or 0) - read)
+        cost = (fresh * pr["in"] + read * pr.get("cache_read", pr["in"]) + int(usage.get("completion_tokens") or 0) * pr["out"]) / 1e6
+    return {"cache_read": read, "cache_write": write, "cost_usd": cost, "unpriced": cost is None}
+
+
 LIMIT_TEXT = re.compile(r"rate limit|usage limit|overloaded|\b429\b|hit your .{0,30}limit|out of usage|usage credits|limit.{0,12}resets", re.I)
 
 
@@ -523,6 +538,8 @@ class LLM:
         if ep.get("stream", True):
             body["stream"] = True
         body.update(ep.get("extra_body") or {})
+        if "openrouter.ai" in url:  # ask for the cost of the call in the reply's usage
+            body["usage"] = {"include": True, **(body.get("usage") or {})}
         key = hashlib.sha256(json.dumps([url, body, cache_salt], sort_keys=True).encode()).hexdigest()
         cp = self.cache / f"{key}.json"
         try:
@@ -530,7 +547,8 @@ class LLM:
         except (OSError, json.JSONDecodeError):
             cached = None
         if cached and cached.get("text"):
-            self._log(model=ref, tag=tag, ok=True, cached=True, latency=0, prompt_tokens=0, completion_tokens=0)
+            self._log(model=ref, tag=tag, ok=True, cached=True, latency=0, prompt_tokens=0, completion_tokens=0,
+                      cache_read=0, cache_write=0, cost_usd=0, unpriced=False)
             return Reply(cached["text"], ref, 0.0, cached=True, finish_reason="stop")
         headers = {"Content-Type": "application/json", "Accept": "text/event-stream, application/json",
                    "User-Agent": "proofline-factory/1.0",
@@ -581,6 +599,7 @@ class LLM:
                 ct = int(usage.get("completion_tokens") or 0) or len(text) // 4
                 self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt,
                           completion_tokens=ct, finish_reason=finish, reasoning_chars=meta["reasoning"], attempt=attempt + 1, estimated_tokens=not usage, transcript=tname,
+                          **usage_fields(usage, ref, self.m.get("prices") or {}),
                           **({"loop_cut_chars": meta["loop_cut"]} if meta["loop_cut"] else {}))
                 # the last finished call, for readers such as probe
                 self.last_had_reasoning, self.last_reasoning_chars, self.last_loop_cut = had_reasoning, meta["reasoning"], meta["loop_cut"]
@@ -659,7 +678,8 @@ class LLM:
         except (OSError, json.JSONDecodeError):
             cached = None
         if cached and cached.get("text"):
-            self._log(model=ref, tag=tag, ok=True, cached=True, latency=0, prompt_tokens=0, completion_tokens=0)
+            self._log(model=ref, tag=tag, ok=True, cached=True, latency=0, prompt_tokens=0, completion_tokens=0,
+                      cache_read=0, cache_write=0, cost_usd=0, unpriced=False)
             return Reply(cached["text"], ref, 0.0, cached=True, finish_reason="stop")
         if not shutil.which(exe):
             raise LLMError(f"http 404: {exe} (Claude Code) is not installed on this machine")
@@ -710,8 +730,7 @@ class LLM:
                 ct = int(u.get("output_tokens") or 0)
                 self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt or len(prompt) // 4,
                           completion_tokens=ct or len(text) // 4, finish_reason="stop", attempt=attempt + 1, transcript=tname,
-                          cost_usd=out.get("total_cost_usd"), cache_read=u.get("cache_read_input_tokens"),
-                          cache_write=u.get("cache_creation_input_tokens"))
+                          **usage_fields(u, ref, self.m.get("prices") or {}, out.get("total_cost_usd")))
                 self.last_had_reasoning, self.last_reasoning_chars, self.last_loop_cut = False, 0, 0
                 return Reply(text, ref, lat, pt, ct, finish_reason="stop")
             except (DeadlineHit, RateLimited):
@@ -727,9 +746,13 @@ class LLM:
             time.sleep(min(10.0, 2 ** attempt))
         raise LLMError(f"{ref}: {err}")
 
+    def spent_usd(self) -> float:
+        """Dollars spent by this run's model calls, from the call log."""
+        return self.stats()["cost_usd"]
+
     def stats(self) -> dict:
         s = {"calls": 0, "ok": 0, "failed": 0, "cached": 0, "prompt_tokens": 0, "completion_tokens": 0,
-             "latency_sum": 0.0, "by_model": {}}
+             "cache_read": 0, "cost_usd": 0.0, "unpriced": 0, "latency_sum": 0.0, "by_model": {}}
         if not self.log_path.exists():
             return s
         for line in self.log_path.read_text(encoding="utf-8").splitlines():
@@ -742,6 +765,9 @@ class LLM:
                 s["cached"] += 1 if r.get("cached") else 0
                 s["prompt_tokens"] += r.get("prompt_tokens", 0)
                 s["completion_tokens"] += r.get("completion_tokens", 0)
+                s["cache_read"] += r.get("cache_read") or 0
+                s["cost_usd"] += r.get("cost_usd") or 0
+                s["unpriced"] += 1 if r.get("unpriced") else 0
                 bm["tokens"] += r.get("prompt_tokens", 0) + r.get("completion_tokens", 0)
                 s["latency_sum"] += r.get("latency", 0)
             else:

@@ -5,7 +5,7 @@ import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from types import SimpleNamespace
 
-from proofline.llm import LLM, Reply
+from proofline.llm import LLM, Reply, usage_fields
 
 
 def server(kind, hits, bodies=None, replies=None, stream=None, finish="stop"):
@@ -32,7 +32,7 @@ def server(kind, hits, bodies=None, replies=None, stream=None, finish="stop"):
                 return
             rep = replies.pop(0) if len(replies) > 1 else replies[0]
             out = json.dumps({"choices": [{"message": {"content": rep["content"]}, "finish_reason": rep.get("finish_reason")}],
-                              "usage": {"prompt_tokens": 3, "completion_tokens": 1}}).encode()
+                              "usage": rep.get("usage") or {"prompt_tokens": 3, "completion_tokens": 1}}).encode()
             self.send_header("Content-Type", "application/json")
             self.end_headers()
             self.wfile.write(out)
@@ -234,3 +234,44 @@ def test_stream_is_cut_after_the_first_action(tmp_path):
     r = llm.chat("edit", msgs, until=first_action_end)
     assert r.text == '{"action": "ls", "dir": "src"}' and r.finish_reason == "stop"
     assert llm.chat("edit", msgs, cache_salt="2").text == "".join(parts)  # other calls are left whole
+
+
+def test_usage_fields_openrouter_cost():
+    u = {"prompt_tokens": 1000, "completion_tokens": 100, "cost": 0.0012,
+         "prompt_tokens_details": {"cached_tokens": 800}}
+    f = usage_fields(u, "openrouter/deepseek/deepseek-chat", {})
+    assert f == {"cache_read": 800, "cache_write": 0, "cost_usd": 0.0012, "unpriced": False}
+
+
+def test_usage_fields_deepseek_native_cache_and_price_table():
+    u = {"prompt_tokens": 1000, "completion_tokens": 100, "prompt_cache_hit_tokens": 600}
+    f = usage_fields(u, "ds/deepseek-chat", {"ds/deepseek-chat": {"in": 0.3, "out": 1.2, "cache_read": 0.03}})
+    assert f["cache_read"] == 600 and not f["unpriced"]
+    assert abs(f["cost_usd"] - (400 * 0.3 + 600 * 0.03 + 100 * 1.2) / 1e6) < 1e-9
+
+
+def test_usage_fields_missing_usage_is_unpriced():
+    assert usage_fields({}, "x/y", {}) == {"cache_read": 0, "cache_write": 0, "cost_usd": None, "unpriced": True}
+
+
+def test_openrouter_call_asks_for_cost_and_logs_it(tmp_path):
+    bodies = []
+    usage = {"prompt_tokens": 10, "completion_tokens": 2, "cost": 0.002, "prompt_tokens_details": {"cached_tokens": 4}}
+    s = server("a", [], bodies, [{"content": "hi", "finish_reason": "stop", "usage": usage}])
+    cfg = cfg_for({"a": s}, {"edit": ["a/m"]})
+    cfg["models"]["endpoints"][0]["base_url"] += "/openrouter.ai"
+    llm = LLM(cfg, tmp_path)
+    llm.chat("edit", [{"role": "user", "content": "x"}])
+    assert bodies[0]["usage"] == {"include": True}
+    r = last_log(tmp_path)
+    assert r["cost_usd"] == 0.002 and r["cache_read"] == 4 and r["unpriced"] is False
+    llm.chat("edit", [{"role": "user", "content": "x"}])  # served from the response cache: free
+    assert last_log(tmp_path)["cost_usd"] == 0 and llm.spent_usd() == 0.002
+    assert llm.stats()["cache_read"] == 4
+
+
+def test_unpriced_call_is_logged_unpriced(tmp_path):
+    llm = make_llm(tmp_path)
+    llm.chat("edit", [{"role": "user", "content": "x"}])
+    r = last_log(tmp_path)
+    assert r["cost_usd"] is None and r["unpriced"] is True and llm.stats()["unpriced"] == 1

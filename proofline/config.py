@@ -39,6 +39,7 @@ DEFAULTS = {
         "retries": 4,
         "retries_before_fallback": 2,  # attempts on a model that has a fallback after it (429: none, moves on at once)
         "max_call_s": 900,          # cap on one streamed reply
+        "prices": {},               # {"endpoint/model": {in, out, cache_read}} USD per 1M tokens, for endpoints that report no cost
     },
     "exec": {
         "mode": "host",             # host | docker
