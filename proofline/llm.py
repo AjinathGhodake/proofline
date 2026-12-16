@@ -41,6 +41,10 @@ class DeadlineHit(LLMError):
     pass
 
 
+class BudgetExceeded(LLMError):
+    """The run's Claude budget (models.max_usd / max_strong_calls) is used up: role `strong` is closed."""
+
+
 def _ssl_ctx():
     ctx = ssl.create_default_context()
     if os.path.exists("/etc/ssl/cert.pem"):  # python.org builds ship no CA bundle
@@ -120,7 +124,8 @@ def usage_fields(usage: dict, ref: str, prices: dict, cost: float | None = None,
     estimated = cost is None and not usage  # no usage in the reply: price the estimated tokens, but still flag the call unpriced
     if cost is None and pr:
         pt, ct = est if estimated else (int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
-        cost = (max(0, pt - read) * pr["in"] + read * pr.get("cache_read", pr["in"]) + ct * pr["out"]) / 1e6
+        pin, pout = pr.get("in", 0), pr.get("out", 0)
+        cost = (max(0, pt - read) * pin + read * pr.get("cache_read", pin) + ct * pout) / 1e6
     return {"cache_read": read, "cache_write": write, "cost_usd": cost, "unpriced": cost is None or estimated}
 
 
@@ -202,6 +207,10 @@ class LLM:
         self.last_reasoning_chars = 0
         self._started: set[str] = set()
         self._tl = threading.local()  # per call: live tag/model and reasoning/loop-cut counts (calls may overlap)
+        self._spent = 0.0             # running totals, kept by _log; seeded from the log so a resumed run keeps counting
+        self._strong_calls = 0
+        self._budget_hit: str | None = None
+        self._seed_totals()
 
     # -- routing
     def has_key(self, ref: str) -> bool:
@@ -212,12 +221,54 @@ class LLM:
             return True
         return bool(endpoint_key(ep))
 
+    def strong_refs(self) -> set[str]:
+        return set(self.roles.get("strong") or [])
+
+    def _seed_totals(self):
+        if not self.log_path.exists():
+            return
+        for line in self.log_path.read_text(encoding="utf-8", errors="replace").splitlines():
+            try:
+                self._count(json.loads(line))
+            except ValueError:  # a half-written last line
+                continue
+
+    def _count(self, rec: dict):
+        if not isinstance(rec, dict) or not rec.get("ok") or rec.get("cached"):
+            return
+        self._spent += rec.get("cost_usd") or 0
+        if rec.get("model") in self.strong_refs():
+            self._strong_calls += 1
+
+    def budget_reached(self) -> str | None:
+        """Which limit is used up ("max_usd" or "max_strong_calls"), else None. Announced once, as an event."""
+        with self.lock:
+            if self._budget_hit:
+                return self._budget_hit
+            hit = None
+            cap, calls = self.m.get("max_usd"), self.m.get("max_strong_calls")
+            if cap is not None and self._spent >= cap:
+                hit = "max_usd"
+            elif calls is not None and self._strong_calls >= calls:
+                hit = "max_strong_calls"
+            self._budget_hit = hit
+            spent, n = self._spent, self._strong_calls
+        if hit and self.ev:
+            self.ev.emit("llm.budget_reached", limit=hit, spent_usd=round(spent, 4), strong_calls=n)
+        return hit
+
+    def strong_available(self) -> bool:
+        return self.budget_reached() is None
+
     def models_for(self, role: str) -> list[str]:
-        refs = list(self.roles.get(role) or self.roles.get("edit") or [])
+        refs = list(self.roles.get(role) or (self.roles.get("review") or self.roles.get("plan") if role == "strong" else None)
+                    or self.roles.get("edit") or [])
         for r in ([] if self.m.get("strict_roles") and refs else self.roles.values()):
             for x in r:
                 if x not in refs:
                     refs.append(x)
+        if self.budget_reached():  # no back door: a strong model never serves any role once the budget is gone
+            refs = [r for r in refs if r not in self.strong_refs()]
         usable = [r for r in refs if self.has_key(r)]
         return usable or refs  # none has a key: keep them all, so the error says which key is missing
 
@@ -235,7 +286,10 @@ class LLM:
     def chat(self, role: str, messages: list[dict], max_tokens: int | None = None,
              temperature: float | None = None, tag: str = "", start_after: str | None = None,
              cache_salt: str = "", until=None) -> Reply:
-        """`until(text)` returns the length at which a streamed reply is complete, or None: the stream is cut there."""
+        """`until(text)` returns the length at which a streamed reply is complete, or None: the stream is cut there.
+        Role `strong` raises BudgetExceeded once the run budget is used up; it is checked before a call, never during."""
+        if role == "strong" and (hit := self.budget_reached()):
+            raise BudgetExceeded(f"run budget reached ({hit}): no more strong calls")
         self._tl.until = until
         mt = max(int(max_tokens or self.m["max_tokens"]), int(self.m.get("min_max_tokens", 1024)))
         messages = fit(messages, int(self.m["context_tokens"] * 0.8) - mt)
@@ -245,11 +299,16 @@ class LLM:
         while _round < 3:
             _round += 1
             tried, limited = False, 0
-            refs = [r for r in self.models_for(role) if not (self.breaker.get(r) and self.breaker[r][1] > time.time())]
+            chain = self.models_for(role)
+            if not chain:
+                raise BudgetExceeded(f"run budget reached ({self.budget_reached()}): role {role} has only strong models")
+            refs = [r for r in chain if not (self.breaker.get(r) and self.breaker[r][1] > time.time())]
             if start_after in refs:
                 k = refs.index(start_after) + 1
                 refs = refs[k:] + refs[:k]
             for i, ref in enumerate(refs):
+                if ref in self.strong_refs() and self.budget_reached():  # another thread used up the budget meanwhile
+                    continue
                 tried = True
                 try:
                     r = self._call(ref, messages, mt, temp, tag, has_fallback=i < len(refs) - 1, cache_salt=cache_salt)
@@ -410,6 +469,7 @@ class LLM:
         with self.lock:
             with open(self.log_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(rec, ensure_ascii=True) + "\n")
+            self._count(rec)
 
     def _read(self, resp, ep, t_start: float) -> tuple[str, dict, str]:
         """Read a streamed (SSE) or plain JSON completion. Socket timeout = idle timeout between chunks."""
@@ -749,8 +809,9 @@ class LLM:
         raise LLMError(f"{ref}: {err}")
 
     def spent_usd(self) -> float:
-        """Dollars spent by this run's model calls, from the call log."""
-        return self.stats()["cost_usd"]
+        """Dollars spent by this run's model calls: a running total, seeded from the call log at start."""
+        with self.lock:
+            return self._spent
 
     def stats(self) -> dict:
         s = {"calls": 0, "ok": 0, "failed": 0, "cached": 0, "prompt_tokens": 0, "completion_tokens": 0,

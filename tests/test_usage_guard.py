@@ -96,3 +96,141 @@ def test_blocks_mode_sends_one_text_block_per_turn(tmp_path, monkeypatch):
     assert texts == ["opening", "[assistant]\nact1", "[user]\nobs1", "[assistant]\n"]
     row = json.loads((tmp_path / "run" / "llm_calls.jsonl").read_text().splitlines()[0])
     assert row["cache_read"] == 90 and row["cache_write"] == 4
+
+
+# -- fast / strong roles and the run budget
+import pytest
+
+from proofline.llm import BudgetExceeded, usage_fields
+
+COST_SCRIPT = """#!/usr/bin/env bash
+cat > /dev/null
+echo '{"result":"ok from NAME","is_error":false,"total_cost_usd":COST,"usage":{"input_tokens":1,"output_tokens":1}}'
+"""
+
+
+class Ev:
+    def __init__(self):
+        self.events = []
+
+    def emit(self, kind, /, **data):
+        self.events.append((kind, data))
+
+
+def budget_llm(tmp_path, cost=0.0, **limits):
+    exes = {}
+    tmp_path.mkdir(parents=True, exist_ok=True)
+    for name in ("cc", "fx"):
+        exe = tmp_path / name
+        exe.write_text(COST_SCRIPT.replace("NAME", name).replace("COST", str(cost if name == "cc" else 0)))
+        exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+        exes[name] = str(exe)
+    cfg = {"models": {"endpoints": [{"name": "cc", "kind": "claude_code", "command": exes["cc"]},
+                                    {"name": "fx", "kind": "claude_code", "command": exes["fx"]}],
+                      "roles": {"plan": ["fx/m"], "edit": ["fx/m"], "fast": ["fx/m"], "strong": ["cc/opus"]},
+                      "max_concurrency": 1, "timeout_s": 30, "max_tokens": 100, "context_tokens": 32768,
+                      "retries": 2, "temperature": 0.2, **limits}}
+    ev = Ev()
+    return LLM(cfg, tmp_path / "run", evidence=ev), ev
+
+
+MSG = [{"role": "user", "content": "x"}]
+
+
+def test_strong_call_cap_stops_strong_but_not_fast(tmp_path):
+    llm, ev = budget_llm(tmp_path, max_strong_calls=2)
+    for i in range(2):
+        assert llm.chat("strong", [{"role": "user", "content": f"q{i}"}]).text == "ok from cc"
+    assert llm.strong_available() is False
+    with pytest.raises(BudgetExceeded):
+        llm.chat("strong", MSG)
+    assert llm.chat("fast", MSG).text == "ok from fx"
+    assert [d["limit"] for k, d in ev.events if k == "llm.budget_reached"] == ["max_strong_calls"]  # once
+
+
+def test_max_usd_makes_strong_unavailable(tmp_path):
+    llm, ev = budget_llm(tmp_path, cost=0.02, max_usd=0.01)
+    assert llm.strong_available() is True
+    llm.chat("strong", MSG)
+    assert llm.spent_usd() == pytest.approx(0.02)
+    assert llm.strong_available() is False
+    assert [d["limit"] for k, d in ev.events if k == "llm.budget_reached"] == ["max_usd"]
+
+
+def test_no_caps_means_no_limit(tmp_path):
+    llm, _ = budget_llm(tmp_path, cost=5.0)
+    for i in range(3):
+        llm.chat("strong", [{"role": "user", "content": f"q{i}"}])
+    assert llm.strong_available() is True
+
+
+def test_in_flight_call_that_crosses_the_cap_returns_normally(tmp_path):
+    llm, _ = budget_llm(tmp_path, cost=0.5, max_usd=0.01)
+    assert llm.chat("strong", MSG).text == "ok from cc"  # crosses the cap mid-call, still returned
+    with pytest.raises(BudgetExceeded):
+        llm.chat("strong", [{"role": "user", "content": "again"}])
+
+
+def test_fast_never_falls_back_to_a_strong_model_after_the_budget_is_gone(tmp_path):
+    llm, _ = budget_llm(tmp_path, max_strong_calls=1)
+    llm.chat("strong", MSG)
+    assert not llm.m.get("strict_roles")
+    assert all(r != "cc/opus" for r in llm.models_for("fast"))
+    assert all(r != "cc/opus" for r in llm.models_for("plan"))
+    # a strong model counts as strong whichever role asked for it
+    llm2, _ = budget_llm(tmp_path / "b", max_strong_calls=1)
+    llm2.roles["fast"] = ["cc/opus"]
+    llm2.chat("fast", MSG)
+    assert llm2.strong_available() is False
+
+
+def test_before_the_budget_fast_still_has_strong_as_a_backup(tmp_path):
+    llm, _ = budget_llm(tmp_path, max_strong_calls=5)
+    assert "cc/opus" in llm.models_for("fast")
+
+
+def test_role_fallbacks(tmp_path):
+    llm, _ = budget_llm(tmp_path, strict_roles=True)
+    del llm.roles["fast"], llm.roles["strong"]
+    llm.roles["review"] = ["fx/r"]
+    assert llm.models_for("fast") == ["fx/m"]       # fast falls back to edit
+    assert llm.models_for("strong") == ["fx/r"]     # strong falls back to review
+    del llm.roles["review"]
+    llm.roles["plan"] = ["fx/p"]
+    assert llm.models_for("strong") == ["fx/p"]     # then plan
+
+
+def test_cached_replays_cost_nothing_and_are_not_strong_calls(tmp_path):
+    llm, _ = budget_llm(tmp_path, cost=0.3, max_strong_calls=2)
+    llm.chat("strong", MSG)
+    llm.chat("strong", MSG)  # identical prompt: served from the cache
+    assert llm.spent_usd() == pytest.approx(0.3)
+    assert llm.strong_available() is True
+
+
+def test_running_totals_do_not_reparse_the_log(tmp_path, monkeypatch):
+    llm, _ = budget_llm(tmp_path, cost=0.1)
+    llm.chat("strong", MSG)
+    monkeypatch.setattr(llm, "stats", lambda: pytest.fail("re-parsed the log"))
+    assert llm.spent_usd() == pytest.approx(0.1)
+    assert llm.strong_available() is True
+
+
+def test_a_resumed_run_keeps_counting_and_tolerates_a_torn_last_line(tmp_path):
+    llm, _ = budget_llm(tmp_path, cost=0.4, max_strong_calls=1)
+    llm.chat("strong", MSG)
+    with open(llm.log_path, "a") as f:
+        f.write('{"model": "cc/opus", "ok": tr')  # half-written
+    again, _ = budget_llm(tmp_path, cost=0.4, max_strong_calls=1)  # same run dir
+    assert again.spent_usd() == pytest.approx(0.4)
+    assert again.strong_available() is False
+
+
+def test_price_entry_without_in_or_out_counts_as_zero():
+    f = usage_fields({"prompt_tokens": 1000, "completion_tokens": 1000}, "e/m", {"e/m": {"cache_read": 0.1}})
+    assert f["cost_usd"] == 0 and f["unpriced"] is False
+
+
+def test_config_defaults_have_no_cap():
+    from proofline.config import DEFAULTS
+    assert DEFAULTS["models"]["max_usd"] is None and DEFAULTS["models"]["max_strong_calls"] is None

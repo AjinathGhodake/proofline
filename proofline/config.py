@@ -29,7 +29,7 @@ DEFAULTS = {
     "models": {
         "endpoints": [],            # [{name, base_url, api_key_env|api_key_file|api_key, headers, extra_body, path, timeout_s, retries, start_cmd, start_log, start_wait_s}]
         "strict_roles": False,      # True: a role uses only its own list; False: every other listed model backs it up
-        "roles": {},                # {plan: ["endpoint/model", ...], edit: [...], review: [...]}
+        "roles": {},                # {plan, edit, review, fast (default edit), strong (default review, then plan): ["endpoint/model", ...]}
         "max_concurrency": 2,
         "timeout_s": 180,
         "temperature": 0.1,
@@ -39,6 +39,8 @@ DEFAULTS = {
         "retries": 4,
         "retries_before_fallback": 2,  # attempts on a model that has a fallback after it (429: none, moves on at once)
         "max_call_s": 900,          # cap on one streamed reply
+        "max_usd": None,            # run budget: role strong (Claude) closes once spent_usd reaches this; None = no cap
+        "max_strong_calls": None,   # ... or once this many calls went to models listed in roles.strong; None = no cap
         "prices": {},               # {"endpoint/model": {in, out, cache_read}} USD per 1M tokens, for endpoints that report no cost
     },
     "exec": {
