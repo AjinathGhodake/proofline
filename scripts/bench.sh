@@ -16,8 +16,8 @@ if [ -n "$(git -C "$REPO" status --porcelain)" ]; then
   echo "refusing: $REPO has uncommitted changes"
   exit 1
 fi
-TS="$(date +%Y%m%d-%H%M%S)"
-git -C "$REPO" checkout -B "bench-$TS" "$SHA" || exit 1
+TS="$(date +%Y%m%d-%H%M%S)-$$"
+git -C "$REPO" checkout -b "bench-$TS" "$SHA" || exit 1
 
 TMPDIR_B="$(mktemp -d)"
 RUNDIR="$TMPDIR_B/run"
