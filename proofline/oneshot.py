@@ -66,6 +66,12 @@ def run_oneshot(ctx, t: dict, base: str, deadline: float, pack: Pack, repair: st
     tests = [e for e in new_tests if e.path == test_file]
     rest = [e for e in edits if not any(e is x for x in tests)]
     tb = Toolbox(ctx, t, base, test_file)
+    # any other test file (an existing test, a conftest.py, a second new test) under the agent loop's write rule
+    refused = [o.text for p in dict.fromkeys(e.path for e in rest if is_test_path(e.path))
+               if (o := tb._gate_write(p))]
+    if refused:
+        return _done(ctx, t, base, rung, rep.model, _fail("guard", "the change fails these checks:\n"
+                                                          + "\n".join(refused[:10])))
     try:
         applied, errs = apply_edits(ctx.root, tests)
         if errs:

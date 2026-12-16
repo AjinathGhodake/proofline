@@ -146,3 +146,32 @@ def test_an_exception_after_the_first_write_restores_the_tree(loop_env, monkeypa
     with pytest.raises(RuntimeError):
         _run(loop_env, GOOD)
     assert loop_env.worktree_clean_at_base()
+
+
+def test_an_existing_test_rewritten_to_a_tautology_fails_the_guard(loop_env):
+    # same assertion count, so the anti-cheat gate alone does not see it: the write guard of the agent loop must
+    weakened = "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == add(1, 2)\n"
+    g, _ = _run(loop_env, GOOD + "\n" + file_block("tests/test_calc.py", weakened))
+    assert not g.ok and g.reason == "guard" and "tests/test_calc.py" in g.feedback
+    assert loop_env.worktree_clean_at_base()
+    assert "assert add(1, 2) == 3" in (loop_env.repo / "tests" / "test_calc.py").read_text()
+
+
+def test_a_new_conftest_fails_the_guard(loop_env):
+    g, _ = _run(loop_env, GOOD + "\n" + file_block("tests/conftest.py", "import pytest\n"))
+    assert not g.ok and g.reason == "guard" and "tests/conftest.py" in g.feedback
+    assert loop_env.worktree_clean_at_base()
+
+
+def test_an_extra_new_test_file_fails_the_guard(loop_env):
+    extra = "from calc import add\n\n\ndef test_more():\n    assert add(2, 2) == 4\n"
+    g, _ = _run(loop_env, GOOD + "\n" + file_block("tests/test_more.py", extra))
+    assert not g.ok and g.reason == "guard" and "tests/test_more.py" in g.feedback
+    assert loop_env.worktree_clean_at_base()
+
+
+def test_existing_test_edits_pass_when_the_task_allows_them(loop_env):
+    loop_env.t["allow_test_edits"] = True
+    kept = "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n    assert add(0, 0) == 0\n"
+    g, _ = _run(loop_env, GOOD + "\n" + file_block("tests/test_calc.py", kept))
+    assert g.ok is True, g
