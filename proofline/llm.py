@@ -107,7 +107,8 @@ class RateLimited(Exception):
         self.cool_s = cool_s
 
 
-def usage_fields(usage: dict, ref: str, prices: dict, cost: float | None = None) -> dict:
+def usage_fields(usage: dict, ref: str, prices: dict, cost: float | None = None,
+                 est: tuple[int, int] = (0, 0)) -> dict:
     """Cache reads and cost of one call, whichever endpoint reported them. The cost is what the endpoint said
     (OpenRouter `cost`, Claude Code `total_cost_usd`), else the price table's estimate; None when neither exists."""
     d = usage.get("prompt_tokens_details") or {}
@@ -116,10 +117,11 @@ def usage_fields(usage: dict, ref: str, prices: dict, cost: float | None = None)
     if cost is None and isinstance(usage.get("cost"), (int, float)):
         cost = float(usage["cost"])
     pr = prices.get(ref)
-    if cost is None and pr and usage:
-        fresh = max(0, int(usage.get("prompt_tokens") or 0) - read)
-        cost = (fresh * pr["in"] + read * pr.get("cache_read", pr["in"]) + int(usage.get("completion_tokens") or 0) * pr["out"]) / 1e6
-    return {"cache_read": read, "cache_write": write, "cost_usd": cost, "unpriced": cost is None}
+    estimated = cost is None and not usage  # no usage in the reply: price the estimated tokens, but still flag the call unpriced
+    if cost is None and pr:
+        pt, ct = est if estimated else (int(usage.get("prompt_tokens") or 0), int(usage.get("completion_tokens") or 0))
+        cost = (max(0, pt - read) * pr["in"] + read * pr.get("cache_read", pr["in"]) + ct * pr["out"]) / 1e6
+    return {"cache_read": read, "cache_write": write, "cost_usd": cost, "unpriced": cost is None or estimated}
 
 
 LIMIT_TEXT = re.compile(r"rate limit|usage limit|overloaded|\b429\b|hit your .{0,30}limit|out of usage|usage credits|limit.{0,12}resets", re.I)
@@ -599,7 +601,7 @@ class LLM:
                 ct = int(usage.get("completion_tokens") or 0) or len(text) // 4
                 self._log(model=ref, tag=tag, ok=True, cached=False, latency=round(lat, 2), prompt_tokens=pt,
                           completion_tokens=ct, finish_reason=finish, reasoning_chars=meta["reasoning"], attempt=attempt + 1, estimated_tokens=not usage, transcript=tname,
-                          **usage_fields(usage, ref, self.m.get("prices") or {}),
+                          **usage_fields(usage, ref, self.m.get("prices") or {}, est=(pt, ct)),
                           **({"loop_cut_chars": meta["loop_cut"]} if meta["loop_cut"] else {}))
                 # the last finished call, for readers such as probe
                 self.last_had_reasoning, self.last_reasoning_chars, self.last_loop_cut = had_reasoning, meta["reasoning"], meta["loop_cut"]

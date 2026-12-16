@@ -275,3 +275,13 @@ def test_unpriced_call_is_logged_unpriced(tmp_path):
     llm.chat("edit", [{"role": "user", "content": "x"}])
     r = last_log(tmp_path)
     assert r["cost_usd"] is None and r["unpriced"] is True and llm.stats()["unpriced"] == 1
+
+
+def test_no_usage_with_a_price_is_estimated_and_still_unpriced(tmp_path):
+    llm = make_llm(tmp_path, stream=[{"content": "x" * 40}])
+    llm.m["prices"] = {"a/m": {"in": 1.0, "out": 2.0}}
+    llm.chat("edit", [{"role": "user", "content": "y" * 400}])
+    r = last_log(tmp_path)
+    assert r["estimated_tokens"] and r["unpriced"] is True
+    assert abs(r["cost_usd"] - (r["prompt_tokens"] * 1.0 + r["completion_tokens"] * 2.0) / 1e6) < 1e-9 and r["cost_usd"] > 0
+    assert llm.spent_usd() == r["cost_usd"]
