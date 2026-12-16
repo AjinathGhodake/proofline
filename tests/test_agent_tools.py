@@ -411,3 +411,11 @@ def test_note_action(tb):
     assert o.ok and o.text == "noted"
     assert "tests run with pytest -q" in (Path(tb.ctx.run_dir) / "notes.md").read_text()
     assert not tb.run(Action("note", {"text": " "})).ok
+
+
+def test_a_long_note_is_refused(tb):
+    from proofline.notes import NOTE_MAX
+    tb.ctx.run_dir = tb.ctx.root.parent / "run"
+    o = tb.run(Action("note", {"text": "x" * (NOTE_MAX + 1)}))
+    assert not o.ok and "one short lesson" in o.text
+    assert not (Path(tb.ctx.run_dir) / "notes.md").exists()

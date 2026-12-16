@@ -534,6 +534,8 @@ class Toolbox:
         text = " ".join(str(args.get("text") or "").split())
         if not text:
             return self._bad("'text' (one short lesson for the rest of the run) is required")
+        if len(text) > notes.NOTE_MAX:
+            return self._bad(f"a note is one short lesson, at most {notes.NOTE_MAX} characters; this one has {len(text)}")
         notes.add(self.ctx.run_dir, text)
         return Observation("noted", header="noted")
 

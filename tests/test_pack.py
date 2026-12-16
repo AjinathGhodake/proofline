@@ -137,3 +137,11 @@ def test_long_steps_do_not_cut_off_the_requirements(ctx):
     p = build(ctx, _task(steps="step " * 20000), 12000)
     assert "REQUIREMENTS AND ACCEPTANCE:" in p.text and "3-1 is 2" in p.text
     assert len(p.text) // 4 <= 12000
+
+
+def test_one_long_note_cannot_wipe_the_others(tmp_path):
+    notes.add(tmp_path, "use pytest -q")
+    notes.add(tmp_path, "x" * 7000)
+    out = notes.read(tmp_path, 1500)
+    assert "- use pytest -q" in out
+    assert max(len(ln) for ln in (tmp_path / "notes.md").read_text().splitlines()) <= notes.NOTE_MAX + 10

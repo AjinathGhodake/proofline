@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 
 _LINE = re.compile(r"^- \[(\d+)\] (.+)$")
+NOTE_MAX = 300  # characters: one note longer than the read cap would push out every other note, then itself
 
 
 def _norm(text: str) -> str:
@@ -28,7 +29,7 @@ def _load(run_dir) -> list[list]:
 
 def add(run_dir, line: str) -> None:
     """Add one note. The same note again (ignoring case and spacing) only raises its use count."""
-    text = " ".join(str(line).split())
+    text = " ".join(str(line).split())[:NOTE_MAX]
     if not text:
         return
     rows = _load(run_dir)
