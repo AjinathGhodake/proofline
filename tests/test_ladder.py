@@ -212,3 +212,42 @@ def test_an_acceptance_test_that_existed_at_base_is_not_recorded_as_created(loop
     monkeypatch.setattr(ladder, "run_oneshot", fake_oneshot)
     assert ladder.run_ladder(loop_env.ctx, loop_env.t, loop_env.base, far()) == "passed"
     assert loop_env.t["tests_added"] == ["tests/test_calc.py"] and loop_env.t["tests_created"] == []
+
+
+@pytest.mark.parametrize("strong_fails", ["cap", "invalid"])
+def test_core_review_falls_back_to_the_review_role_when_strong_fails(loop_env, strong_fails):
+    laddered(loop_env).script([GOOD, GOOD, stuck("no"), stuck("no")])
+    loop_env.t["core"] = True
+    loop_env.ctx.cfg["models"]["roles"] = {"edit": ["a/m"], "review": ["b/m"]}
+    plain, roles = loop_env.ctx.llm.chat, []
+
+    def chat(role, messages, **kw):
+        if "-review" in kw.get("tag", ""):
+            roles.append(role)
+            if role == "strong":
+                if strong_fails == "cap":
+                    raise BudgetExceeded("run budget reached (max_usd): no more strong calls")
+                return Reply(text="not json", model="c/m", latency=0.0, finish_reason="stop")
+            return Reply(text=NO, model="b/m", latency=0.0, finish_reason="stop")
+        return plain(role, messages, **kw)
+    loop_env.ctx.llm.chat = chat
+    ladder.run_ladder(loop_env.ctx, loop_env.t, loop_env.base, far())
+    assert roles[:3] == ["strong", "strong", "review"]
+    assert loop_env.events("ladder.rung")[0]["reason"] == "review"  # the objection counts: nothing committed unreviewed
+    assert not loop_env.events("review.skipped")
+
+
+def test_core_review_is_skipped_only_when_the_review_role_fails_too(loop_env):
+    laddered(loop_env).script([GOOD])
+    loop_env.t["core"] = True
+    loop_env.ctx.cfg["models"]["roles"] = {"edit": ["a/m"], "review": ["b/m"]}
+    plain, roles = loop_env.ctx.llm.chat, []
+
+    def chat(role, messages, **kw):
+        if "-review" in kw.get("tag", ""):
+            roles.append(role)
+            raise BudgetExceeded("no more calls")
+        return plain(role, messages, **kw)
+    loop_env.ctx.llm.chat = chat
+    assert ladder.run_ladder(loop_env.ctx, loop_env.t, loop_env.base, far()) == "passed"
+    assert roles == ["strong", "strong", "review", "review"] and loop_env.events("review.skipped")

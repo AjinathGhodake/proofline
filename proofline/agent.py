@@ -109,7 +109,14 @@ def review(ctx, t: dict, base: str, test_file: str) -> list[str]:
             raise Invalid('a "reject" needs at least one problem')
         return [f"[{p.get('kind', '')}] {p.get('file', '')}: {p['problem']} Fix: {p.get('fix', '')}"[:700] for p in bad[:6]]
     strong = t.get("core") and t.get("rung") and getattr(ctx.llm, "strong_available", lambda: False)()
-    return ask_json(ctx, "strong" if strong else "review", user, valid, f"{t['id']}-review", tries=2)
+    if strong:  # a core task is never committed unreviewed because the strong model failed or hit the cap
+        try:
+            return ask_json(ctx, "strong", user, valid, f"{t['id']}-review", tries=2)
+        except DeadlineHit:
+            raise
+        except (Invalid, LLMError) as e:
+            ctx.ev.emit("review.fallback", task=t["id"], error=str(e)[:300])
+    return ask_json(ctx, "review", user, valid, f"{t['id']}-review", tries=2)
 
 
 def _review_gate(ctx, t: dict, base: str, test_file: str, st: dict) -> GateResult | None:
