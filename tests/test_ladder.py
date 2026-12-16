@@ -3,6 +3,7 @@ import time
 import pytest
 
 from proofline import ladder, pack as pack_mod
+from proofline.agent import GateResult
 from proofline.llm import BudgetExceeded, Reply
 from proofline.worker import run_task
 from tests.test_agent_loop import NO, OK, happy, loop_env, stuck  # noqa: F401  (loop_env is a fixture)
@@ -199,3 +200,15 @@ def test_opening_from_pack_keeps_the_agent_instructions(loop_env, why):
     text = opening_from_pack(loop_env.ctx, loop_env.t, "tests/test_sub.py", p, why)
     assert text.startswith(p.text) and "ACTIONS (one per reply" in text and "tests/test_sub.py" in text
     assert ("previous rung failed because: acceptance test red" in text) == bool(why)
+
+
+def test_an_acceptance_test_that_existed_at_base_is_not_recorded_as_created(loop_env, monkeypatch):
+    laddered(loop_env)
+
+    def fake_oneshot(ctx, t, base, deadline, pack, repair=""):
+        (loop_env.repo / "calc.py").write_text("def add(a, b):\n    return a + b\n\n\ndef subtract(a, b):\n    return a - b\n")
+        t["test_file"] = "tests/test_calc.py"  # already in the repo at base
+        return GateResult(True, "", "", "1 passed", True)
+    monkeypatch.setattr(ladder, "run_oneshot", fake_oneshot)
+    assert ladder.run_ladder(loop_env.ctx, loop_env.t, loop_env.base, far()) == "passed"
+    assert loop_env.t["tests_added"] == ["tests/test_calc.py"] and loop_env.t["tests_created"] == []

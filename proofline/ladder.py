@@ -70,7 +70,9 @@ def run_ladder(ctx, t: dict, base: str, deadline: float) -> str:
                 ctx.ev.emit("ladder.rung", task=tid, rung=rung, ok=g.ok, reason=g.reason, tokens=_tokens(ctx) - before)
                 if g.ok:
                     tf = t["test_file"]
-                    t.update(test_result=g.summary, full_suite_checked=g.full_checked, tests_added=[tf], tests_created=[tf])
+                    existed = bool(ctx.git("ls-tree", "--name-only", base, "--", tf, check=False).strip())
+                    t.update(test_result=g.summary, full_suite_checked=g.full_checked, tests_added=[tf],
+                             tests_created=[] if existed else [tf])  # a file already at base is never a stale test
                     _learned(ctx, t, base, rung)
                     return _end(ctx, t, "passed", f"ladder: {rung}", sha)
                 t["rung_why"], t["rung_feedback"] = g.reason, g.feedback[:6000]
