@@ -65,11 +65,8 @@ class Ctx:
         self.llm: LLM | None = None
         self.container = self.state.get("container")
         self.index: Index | None = None
-        try:
-            if (self.run_dir / "index.json").exists():
-                self.index = Index.load(self.run_dir / "index.json")
-        except Exception:
-            self.index = None
+        if (self.state.get("baseline") or {}) and self.state.get("phase") != "baseline":
+            index_build(self)  # rebuilt, not loaded: a saved index can be stale after a crash or a reset
 
     # -- persistence
     def save(self):

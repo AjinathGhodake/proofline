@@ -243,5 +243,8 @@ class Index:
 def build(root, files: list[str]) -> Index:
     idx = Index()
     for f in files:
-        idx._add(Path(root), f)
+        try:
+            idx._add(Path(root), f)
+        except Exception:  # one file that cannot be parsed must not cost the whole index
+            idx.files.pop(f, None)
     return idx

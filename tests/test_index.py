@@ -97,3 +97,19 @@ def test_orchestrator_refreshes_after_commit_and_never_raises(repo, tmp_path):
     assert [s.name for s in ctx.index.symbols("src/calc.py")] == ["mul"] and "src/calc2.ts" not in ctx.index
     o.index_update(ctx, {})  # no "base": the error is logged and the index dropped, nothing raised
     assert ctx.index is None and "index.error" in events
+
+
+def test_one_bad_file_is_skipped_not_fatal(repo, monkeypatch):
+    import proofline.index as index_mod
+    root, files = repo
+    real = index_mod._parse_symbols
+
+    def flaky(text, suffix):
+        if "class Acc" in text:
+            raise RuntimeError("boom")
+        return real(text, suffix)
+
+    monkeypatch.setattr(index_mod, "_parse_symbols", flaky)
+    idx = build(root, files)
+    assert idx.symbols("src/calc.py") == [] and "src/calc.py" not in idx
+    assert [s.name for s in idx.symbols("src/calc2.ts")] == ["add"]
