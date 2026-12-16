@@ -265,6 +265,20 @@ def cmd_report(a):
     print(f"verdict {r['verdict']}; {ctx.root / 'factory-logs' / 'RUN_REPORT.html'}")
 
 
+def cmd_benchrow(a):
+    cfg = _cfg(a.config)
+    from .bench import HEADER, bench_row, format_row
+    row = format_row(a.label, bench_row(Path(cfg["run"]["run_dir"]), cfg["models"]["roles"].get("strong")))
+    print(row)
+    doc = Path(__file__).resolve().parent.parent / "docs" / "bench.md"
+    new = not doc.exists()
+    with doc.open("a") as f:
+        if new:
+            f.write(HEADER)
+        f.write(row + "\n")
+    return 0
+
+
 def cmd_verify(a):
     target = Path(a.config)
     repo = Path(_cfg(target)["run"]["repo"]) if target.suffix in (".yaml", ".yml") else target
@@ -363,6 +377,9 @@ def main(argv=None):
             p.add_argument("--fresh", action="store_true", help="move old run state aside and start over")
         if name == "verify":
             p.add_argument("--no-tests", action="store_true")
+    p = sub.add_parser("benchrow", help="print one benchmark row for a finished run and append it to docs/bench.md")
+    p.add_argument("config")
+    p.add_argument("--label", required=True)
     p = sub.add_parser("answer")
     p.add_argument("config")
     p.add_argument("text", nargs="+")
@@ -383,7 +400,7 @@ def main(argv=None):
     fn = {"init": cmd_init, "doctor": cmd_doctor, "probe": cmd_probe, "run": cmd_run, "watchdog": cmd_watchdog,
           "finalize": cmd_finalize, "report": cmd_report, "verify": cmd_verify, "status": cmd_status,
           "note": cmd_note, "is-done": cmd_is_done, "answer": cmd_answer, "browse": cmd_browse, "ui": cmd_ui,
-          "standby": cmd_standby}[a.cmd]
+          "standby": cmd_standby, "benchrow": cmd_benchrow}[a.cmd]
     sys.exit(fn(a) or 0)
 
 
