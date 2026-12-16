@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 
 from . import gates
-from .llm import DeadlineHit, LLMError
+from .llm import BudgetExceeded, DeadlineHit, LLMError
 from .protocol import apply_edits, parse_edits
 from .repo import file_context, grep_candidates, keywords
 from .spec import Invalid, prompt, system
@@ -417,6 +417,11 @@ def run_task(ctx, t: dict) -> str:
     except DeadlineHit:
         _safe_restore(ctx, base)
         return _finish(ctx, t, "blocked", "run deadline reached")
+    except BudgetExceeded as e:  # the run's spending cap, not an outage: a requeue would only hit it again
+        from .ladder import CAP
+        _safe_restore(ctx, base)
+        t["blocked_reason"] = CAP
+        return _finish(ctx, t, "blocked", f"{CAP}: {str(e)[:200]}")
     except LLMError as e:
         _safe_restore(ctx, base)
         t["requeues"] = t.get("requeues", 0) + 1

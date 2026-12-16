@@ -251,3 +251,18 @@ def test_core_review_is_skipped_only_when_the_review_role_fails_too(loop_env):
     loop_env.ctx.llm.chat = chat
     assert ladder.run_ladder(loop_env.ctx, loop_env.t, loop_env.base, far()) == "passed"
     assert roles == ["strong", "strong", "review", "review"] and loop_env.events("review.skipped")
+
+
+@pytest.mark.parametrize("worker", ["agent", "ladder"])
+def test_budget_exceeded_reaching_run_task_is_the_cap_not_an_outage(loop_env, worker):
+    laddered(loop_env, worker=worker)
+
+    def chat(role, messages, **kw):
+        raise BudgetExceeded("run budget reached (max_usd): no more calls")
+    loop_env.ctx.llm.chat = chat
+    if worker == "ladder":
+        loop_env.t["rung"] = "fast_loop"  # the loop rungs let the error through to run_task
+    assert run_task(loop_env.ctx, loop_env.t) == "blocked"
+    t = loop_env.t
+    assert t["blocked_reason"] == "claude cap reached" and "claude cap reached" in t["notes"][-1]
+    assert not t.get("requeues") and loop_env.worktree_clean_at_base()
