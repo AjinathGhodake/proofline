@@ -161,13 +161,13 @@ def symbols(root, path: str) -> list[str]:
     return out[:25]
 
 
-def repo_map(root, files: list[str], is_test, budget_chars: int = 12000) -> str:
+def repo_map(root, files: list[str], is_test, budget_chars: int = 12000, index=None) -> str:
     lines = []
     src = [f for f in files if Path(f).suffix.lower() in CODE_EXT and not is_test(f)]
     tests = [f for f in files if is_test(f)]
     other = [f for f in files if f not in src and f not in tests]
     for f in src:
-        syms = symbols(root, f)
+        syms = index.symbol_names(f) if index is not None and f in index else symbols(root, f)
         lines.append(f"{f}: {', '.join(syms)}" if syms else f)
     if tests:
         lines.append("# tests")

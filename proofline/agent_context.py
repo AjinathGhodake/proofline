@@ -56,6 +56,30 @@ def nearest_test(ctx, near: str) -> tuple[str, list[str]]:
     return best, _helpers(ctx, best, pkg)
 
 
+def resolve_import(spec: str, importer: str, pkg: str, files) -> str | None:
+    """The repo file a JS/TS import spec ('./x', '../x', '@/x') names from `importer`, if it is in `files`."""
+    if spec.startswith("@/"):
+        base = f"{pkg}/src/{spec[2:]}" if pkg else f"src/{spec[2:]}"
+    elif spec.startswith("."):
+        base = str((Path(importer).parent / spec).as_posix())
+    else:
+        return None
+    parts: list[str] = []
+    for seg in base.split("/"):
+        if seg == "..":
+            if parts:
+                parts.pop()
+        elif seg not in ("", "."):
+            parts.append(seg)
+    base = "/".join(parts)
+    cands = [base + e for e in _JS_EXT] + [f"{base}/index{e}" for e in _JS_EXT[1:]]
+    m = re.search(r"\.([cm]?)js(x?)$", base)
+    if m:  # TypeScript's ESM style: './helpers.js' names the file helpers.ts
+        stem = base[:m.start()]
+        cands += [f"{stem}.{m.group(1)}ts{m.group(2)}", f"{stem}.tsx"]
+    return next((c for c in cands if c in files), None)
+
+
 def _helpers(ctx, test: str, pkg: str) -> list[str]:
     root, files = Path(ctx.root), set(ctx.files())
     try:
@@ -64,26 +88,7 @@ def _helpers(ctx, test: str, pkg: str) -> list[str]:
         return []
     out: list[str] = []
     for spec in _IMPORT.findall(text):
-        if spec.startswith("@/"):
-            base = f"{pkg}/src/{spec[2:]}" if pkg else f"src/{spec[2:]}"
-        elif spec.startswith("."):
-            base = str((Path(test).parent / spec).as_posix())
-        else:
-            continue
-        parts: list[str] = []
-        for seg in base.split("/"):
-            if seg == "..":
-                if parts:
-                    parts.pop()
-            elif seg not in ("", "."):
-                parts.append(seg)
-        base = "/".join(parts)
-        cands = [base + e for e in _JS_EXT] + [f"{base}/index{e}" for e in _JS_EXT[1:]]
-        m = re.search(r"\.([cm]?)js(x?)$", base)
-        if m:  # TypeScript's ESM style: './helpers.js' names the file helpers.ts
-            stem = base[:m.start()]
-            cands += [f"{stem}.{m.group(1)}ts{m.group(2)}", f"{stem}.tsx"]
-        hit = next((c for c in cands if c in files), None)
+        hit = resolve_import(spec, test, pkg, files)
         if hit and hit != test and hit not in out:
             out.append(hit)
         if len(out) >= MAX_HELPERS:

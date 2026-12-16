@@ -17,6 +17,7 @@ from .cr import CRWatcher, sha_short
 from .evidence import Evidence
 from .llm import LLM
 from .protocol import extract_json
+from .index import Index, build as build_index
 from .repo import Git, list_files, repo_map
 from . import browser, floor, messages
 from .report import write_handover, write_pack
@@ -63,6 +64,12 @@ class Ctx:
         self.tc: dict = self.state.get("toolchain") or {}
         self.llm: LLM | None = None
         self.container = self.state.get("container")
+        self.index: Index | None = None
+        try:
+            if (self.run_dir / "index.json").exists():
+                self.index = Index.load(self.run_dir / "index.json")
+        except Exception:
+            self.index = None
 
     # -- persistence
     def save(self):
@@ -271,13 +278,39 @@ def phase_baseline(ctx: Ctx, watcher):
     if types is not None:
         st["type_baseline"] = {k: len(v) for k, v in types.items()}
         ctx.ev.emit("baseline.types", errors=sum(len(v) for v in types.values()), cmd=tc["typecheck"])
+    index_build(ctx)
     st["phase"] = "spec"
     ctx.save()
 
 
+def index_build(ctx: Ctx):
+    """(Re)build the code index from the working tree. Never breaks a run: on any error the run goes on without it."""
+    try:
+        ctx.index = build_index(ctx.root, ctx.files())
+        ctx.index.save(ctx.run_dir / "index.json")
+        ctx.ev.emit("index.built", files=len(ctx.index.files))
+    except Exception as e:
+        ctx.index = None
+        ctx.ev.emit("index.error", error=str(e)[:300])
+
+
+def index_update(ctx: Ctx, t: dict):
+    """Refresh the index with the files a task's commit changed (deleted ones drop out)."""
+    if not getattr(ctx, "index", None):
+        return
+    try:
+        keep = set(ctx.files())
+        changed = [p for _, p in ctx.git.name_status(t["base"]) if p in keep or p in ctx.index]
+        ctx.index.update(ctx.root, changed)
+        ctx.index.save(ctx.run_dir / "index.json")
+    except Exception as e:
+        ctx.index = None
+        ctx.ev.emit("index.error", error=str(e)[:300])
+
+
 def _overview(ctx: Ctx) -> str:
     files = ctx.files()
-    return f"PROJECT DOCS:\n{project_docs(ctx)}\n\nFILES:\n" + repo_map(ctx.root, files, is_test_path, 5000)
+    return f"PROJECT DOCS:\n{project_docs(ctx)}\n\nFILES:\n" + repo_map(ctx.root, files, is_test_path, 5000, index=ctx.index)
 
 
 def phase_spec(ctx: Ctx, watcher):
@@ -553,7 +586,7 @@ def clarifications(ctx) -> str:
 def _plan(ctx: Ctx, reqs, extra="", max_tasks=None) -> list[dict]:
     files = ctx.files()
     tests = [f for f in files if is_test_path(f)]
-    rmap = repo_map(ctx.root, files, is_test_path, 12000)
+    rmap = repo_map(ctx.root, files, is_test_path, 12000, index=ctx.index)
     return plan_tasks(ctx, reqs, files, rmap, tests, extra=extra + clarifications(ctx), docs=project_docs(ctx),
                       max_tasks=max_tasks or int(ctx.cfg["tasks"]["max_tasks"]))
 
@@ -694,6 +727,8 @@ def checkpoint(ctx: Ctx, verified: bool = False) -> bool:
                 t["status"] = "blocked"
                 t.setdefault("notes", []).append("reverted at checkpoint: the full suite regressed")
             ctx.git.reset_to(st["last_green_sha"])
+            if getattr(ctx, "index", None):
+                index_build(ctx)
             st["passed_since_cp"] = 0
             ctx.ev.emit("checkpoint.reverted", to=st["last_green_sha"], regressions=reg[:10], tasks=[t["id"] for t in culprits])
             ctx.save()
@@ -776,6 +811,7 @@ def phase_tasks(ctx: Ctx, watcher):
             continue
         status = run_task(ctx, t)
         if status in DONE_STATES:
+            index_update(ctx, t)
             st["passed_since_cp"] = st.get("passed_since_cp", 0) + 1
             _cr_progress(ctx, green=False)
             if t.get("full_suite_checked") or status == "already-satisfied":
