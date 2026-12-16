@@ -267,15 +267,12 @@ def cmd_report(a):
 
 def cmd_benchrow(a):
     cfg = _cfg(a.config)
-    from .bench import HEADER, bench_row, format_row
-    row = format_row(a.label, bench_row(Path(cfg["run"]["run_dir"]), cfg["models"]["roles"].get("strong")))
-    print(row)
-    doc = Path(__file__).resolve().parent.parent / "docs" / "bench.md"
-    new = not doc.exists()
-    with doc.open("a") as f:
-        if new:
-            f.write(HEADER)
-        f.write(row + "\n")
+    from . import bench
+    try:
+        row = bench.bench_row(Path(cfg["run"]["run_dir"]), cfg["models"]["roles"].get("strong"))
+    except FileNotFoundError as e:
+        sys.exit(f"benchrow refused: {e}")
+    print(bench.write_bench(bench.DOCS, a.label, row))
     return 0
 
 

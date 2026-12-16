@@ -99,4 +99,4 @@ Everything the factory did is in the target repo: commits authored by `Proofline
 
 ## Benchmark
 
-`scripts/bench.sh <config> <sha> <label>` runs one benchmark: a fresh branch `bench-<timestamp>` at `<sha>` in `run.repo` (refused if that tree is dirty), a fresh run dir, `./run.sh`, then one row appended to `docs/bench.md` (`proofline benchrow`). Set `models.max_usd` in the config so a run cannot overspend, `run.push: false` so bench branches stay local, and avoid the scheduled sync slots on the same Claude login.
+`scripts/bench.sh <config> <sha> <label>` runs one benchmark: a fresh branch `bench-<timestamp>` at `<sha>` in `run.repo` (refused if that tree is dirty), a fresh run dir, `./run.sh`, then one row appended to `docs/bench.md` with its breakdown by phase and by model in `docs/bench/<label>.json` (`proofline benchrow`, which refuses a run dir without `report.json` or `llm_calls.jsonl`). Set `models.max_usd` in the config so a run cannot overspend, `run.push: false` so bench branches stay local, and avoid the scheduled sync slots on the same Claude login.
