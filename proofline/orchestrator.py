@@ -23,7 +23,8 @@ from .index import Index, build as build_index
 from .repo import Git, list_files, repo_map
 from . import browser, floor, messages
 from .report import write_handover, write_pack
-from .spec import apply_priority_answer, diff_requirements, make_requirements, norm_priority, plan_md, plan_tasks, priority_clauses, render_reqs, requirements_md
+from .spec import (QUESTION_PREFIX, apply_priority_answer, diff_requirements, make_requirements, norm_priority, plan_md,
+                   plan_tasks, priority_clauses, render_reqs, requirements_md, split_questions)
 from .toolchain import detect, is_test_path, wrap
 from .util import clock, log_command, read_json, run as run_cmd, trim_output, write_json
 from .worker import fix_regression, run_task
@@ -340,8 +341,6 @@ def phase_analysis(ctx: Ctx, watcher):
         brief = (ctx.run_dir / "spec" / "brief.md").read_text(encoding="utf-8")
         st["analysis"] = analyse(ctx, brief, _overview(ctx))
         (ctx.run_dir / "spec" / "analysis.md").write_text(analysis_md(st["analysis"]), encoding="utf-8")
-        a = st["analysis"]
-        ctx.ev.emit("analysis.done", areas=len(a["areas"]), risks=len(a["risks"]), questions=len(a["questions"]))
     st["phase"] = "spec"
     ctx.save()
 
@@ -350,15 +349,16 @@ def phase_spec(ctx: Ctx, watcher):
     st = ctx.state
     ctx.ev.emit("phase.spec")
     ctx.beat("spec")
-    brief = (ctx.run_dir / "spec" / "brief.md").read_text(encoding="utf-8")
-    res = make_requirements(ctx, brief, _overview(ctx))
-    st["requirements"] = res["requirements"]
-    st["assumptions"] = res.get("assumptions", []) + [f"Analysis question: {q}" for q in (st.get("analysis") or {}).get("questions", [])]
-    st["req_history"] = [{"version": 1, "at": time.time(), "requirements": res["requirements"]}]
-    (ctx.run_dir / "spec" / "requirements.v1.md").write_text(
-        requirements_md(res["requirements"], 1, st["assumptions"]), encoding="utf-8")
-    ctx.ev.emit("spec.done", requirements=len(res["requirements"]), assumptions=len(st["assumptions"]),
-                ids=[r["id"] for r in res["requirements"]])
+    if not (st.get("asked") and st.get("requirements")):  # a restart during the wait keeps what the person was shown
+        brief = (ctx.run_dir / "spec" / "brief.md").read_text(encoding="utf-8")
+        res = make_requirements(ctx, brief, _overview(ctx))
+        st["requirements"] = res["requirements"]
+        st["assumptions"] = res.get("assumptions", []) + [f"{QUESTION_PREFIX}{q}" for q in (st.get("analysis") or {}).get("questions", [])]
+        st["req_history"] = [{"version": 1, "at": time.time(), "requirements": res["requirements"]}]
+        (ctx.run_dir / "spec" / "requirements.v1.md").write_text(
+            requirements_md(res["requirements"], 1, st["assumptions"]), encoding="utf-8")
+        ctx.ev.emit("spec.done", requirements=len(res["requirements"]), assumptions=len(st["assumptions"]),
+                    ids=[r["id"] for r in res["requirements"]])
     ask_human(ctx)
     st["phase"] = "plan"
     ctx.save()
@@ -386,15 +386,19 @@ def ask_human(ctx: Ctx):
     st["asked"] = True
     ap = answer_path(ctx.cfg)
     ap.unlink(missing_ok=True)
-    text = ("The brief was unclear. I assumed:\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(qs, 1))
-            if qs else "")
+    assumed, asked = split_questions(qs)
+    text = ("The brief was unclear. I assumed:\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(assumed, 1))
+            if assumed else "")
+    if asked:
+        text += ("\n\n" if text else "") + "Questions for you:\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(asked, 1))
     if reqs:
         text += ("\n\n" if text else "") + "Priorities I set:\n" + render_reqs(reqs) + \
                 "\n\nReply ok, or e.g. R3 could, R5 must"
     (ctx.run_dir / "QUESTIONS.md").write_text(text + f"\n\nAnswer with: proofline answer <config> \"...\" "
                                              f"(waiting up to {int(wait)} s)\n", encoding="utf-8")
     ctx.ev.emit("human.question", questions=qs, wait_s=wait,
-                priorities=[{"id": r["id"], "priority": norm_priority(r.get("priority"))} for r in reqs])
+                priorities=[{"id": r["id"], "priority": norm_priority(r.get("priority")), "text": str(r.get("text") or "")[:200]}
+                            for r in reqs])
     ctx.save()
     print(f"\nQUESTION for a human (answer within {int(wait)} s with `proofline answer`):\n{text}\n", flush=True)
     end = time.time() + wait

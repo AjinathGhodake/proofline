@@ -796,3 +796,16 @@ def test_feed_text_survives_a_numeric_files_field():
     # index.built carries files=<count>; the feed must not crash the snapshot on it
     assert "139" in ui._feed_text("index.built", {"files": 139})
     assert "AGENTS.md" in ui._feed_text("context.agent_rules", {"files": ["AGENTS.md"]})
+
+
+def test_pending_question_shows_priorities_and_reply_format(tmp_path):
+    cfg = _run(tmp_path, live_tag=None)
+    pr = [{"id": f"R{i}", "priority": "must", "text": f"req {i}"} for i in range(1, 41)]
+    _jsonl(tmp_path / "events.jsonl", [{"seq": 9, "ts": time.time(), "kind": "human.question",
+                                        "data": {"questions": ["A1: CSV per loan?"], "wait_s": 120, "priorities": pr[:2]}}])
+    h = ui.Snapshotter(cfg).build()["human"]
+    assert h["question"] == ["A1: CSV per loan?", "R1 [must]: req 1", "R2 [must]: req 2",
+                             "Reply ok, or e.g. R3 could, R5 must"]
+    _jsonl(tmp_path / "events.jsonl", [{"seq": 10, "ts": time.time(), "kind": "human.question",
+                                        "data": {"questions": [], "wait_s": 120, "priorities": pr}}])
+    assert len(ui.Snapshotter(cfg).build()["human"]["question"]) == 30

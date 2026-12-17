@@ -18,6 +18,14 @@ def _list(obj, key):
     return v if isinstance(v, list) else []
 
 
+def _named(obj, key, field):
+    """A list of entries, also when a weak model keyed them by name: {"Loan": "id, amount"} or {"f": {...}}."""
+    v = obj.get(key)
+    if isinstance(v, dict):
+        return [{**x, "name": k} if isinstance(x, dict) else {"name": k, field: x} for k, x in v.items()]
+    return _list(obj, key)
+
+
 def empty() -> dict:
     return {"decisions": [], "data": [], "interfaces": [], "conventions": []}
 
@@ -27,10 +35,10 @@ def validate_design(obj) -> dict:
         raise Invalid("design must be a JSON object")
     d = {"decisions": [_s(x) for x in _list(obj, "decisions") if _s(x)][:CAPS["decisions"]],
          "data": [{"name": _s(x.get("name")), "shape": _s(x.get("shape"))}
-                  for x in _list(obj, "data") if isinstance(x, dict) and _s(x.get("name"))][:CAPS["data"]],
+                  for x in _named(obj, "data", "shape") if isinstance(x, dict) and _s(x.get("name"))][:CAPS["data"]],
          "interfaces": [{"name": _s(x.get("name")), "kind": _s(x.get("kind")).lower() if _s(x.get("kind")).lower() in KINDS else "function",
                          "signature": _s(x.get("signature")), "file": _s(x.get("file"))}
-                        for x in _list(obj, "interfaces") if isinstance(x, dict) and _s(x.get("name"))][:CAPS["interfaces"]],
+                        for x in _named(obj, "interfaces", "signature") if isinstance(x, dict) and _s(x.get("name"))][:CAPS["interfaces"]],
          "conventions": [_s(x) for x in _list(obj, "conventions") if _s(x)][:CAPS["conventions"]]}
     if not any(d.values()):
         raise Invalid("design is empty")

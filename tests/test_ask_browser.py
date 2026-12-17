@@ -182,3 +182,38 @@ def test_no_wait_keeps_model_priorities(tmp_path):
     assert "human.question" not in kinds and "priority.unconfirmed" in kinds
     assert ctx.state["priorities_confirmed"] is False
     assert [r["priority"] for r in ctx.state["requirements"]] == ["must", "should", "should"]
+
+
+def test_question_event_carries_requirement_text(tmp_path):
+    ctx = prio_ctx(tmp_path, wait_s=1)
+    ctx.state["requirements"][0]["text"] = "x" * 500
+    ask_human(ctx)
+    q = [json.loads(l) for l in (ctx.run_dir / "events.jsonl").read_text().splitlines()][0]["data"]["priorities"]
+    assert q[0] == {"id": "R1", "priority": "must", "text": "x" * 200} and q[1]["text"] == "Dark mode"
+
+
+def test_analysis_questions_get_their_own_heading(tmp_path):
+    ctx = prio_ctx(tmp_path, wait_s=1, assumptions=["Prices are in INR", "Analysis question: Which DB?"])
+    ask_human(ctx)
+    text = (ctx.run_dir / "QUESTIONS.md").read_text()
+    assumed, asked = text.split("Questions for you:")
+    assert "Prices are in INR" in assumed and "Which DB?" not in assumed
+    assert "1. Which DB?" in asked.split("Priorities I set:")[0]
+
+
+@pytest.mark.parametrize("reply", ["yes", "Y", "looks good", "LGTM", "fine", "approved", "confirm", "Confirmed."])
+def test_more_ok_words_confirm(reply):
+    from proofline.spec import priority_clauses
+    assert priority_clauses(reply) == ([], [], True)
+
+
+def test_ok_word_must_be_the_whole_clause():
+    from proofline.spec import priority_clauses
+    assert priority_clauses("yes but use CSV")[2] is False
+    assert priority_clauses("fine print matters")[2] is False
+
+
+@pytest.mark.parametrize("reply", ["R3 -> could", "R3 to could", "r3->could"])
+def test_priority_clause_arrow_and_to(reply):
+    from proofline.spec import priority_clauses
+    assert priority_clauses(reply)[0] == [("R3", "could")]

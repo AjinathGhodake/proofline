@@ -64,7 +64,7 @@ def test_plan_tasks_keeps_interfaces_capped(ctx, monkeypatch):
     b = next(t for t in out if t["title"] == "B")
     assert len(a["consumes"]) == 6 and all(isinstance(x, str) and len(x) <= 200 for x in a["consumes"])
     assert len(a["produces"]) == 6 and a["produces"][0] == "subtract(a, b) in calc.py"
-    assert b["consumes"] == [] and b["produces"] == []
+    assert b["consumes"] == ["not a list"] and b["produces"] == []  # one string is split into names
 
 
 def test_plan_md_sections():
@@ -141,3 +141,11 @@ def test_plan_md_falls_back_to_requirement_priority():
     reqs = [{"id": "R1", "text": "t", "priority": "must"}]
     md = plan_md([{"id": "T01", "title": "J", "req_ids": ["R1"]}], reqs)
     assert "### T01 [MUST]" in md
+
+
+
+def test_names_given_as_one_string_are_split(ctx, monkeypatch):
+    out = _plan(ctx, monkeypatch, [{"title": "a", "files": ["calc.py"], "consumes": "load_rows() in db.py; add(a, b)",
+                                    "produces": "subtract(a, b), negate(a)\nRow type"}])
+    assert out[0]["consumes"] == ["load_rows() in db.py", "add(a, b)"]
+    assert out[0]["produces"] == ["subtract(a, b)", "negate(a)", "Row type"]

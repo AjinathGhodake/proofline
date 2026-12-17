@@ -194,3 +194,13 @@ def test_small_budget_keeps_task_and_run_notes(repo_ctx):
     t = {"title": "UNIQUE-TASK-TITLE", "steps": "s", "req_ids": ["R1"], "files": ["calc.py"], "new_files": []}
     p = build(repo_ctx, t, 1000)
     assert "RUNNOTE-SURVIVES" in p.prefix and "UNIQUE-TASK-TITLE" in p.text and len(p.text) <= 4000
+
+
+
+def test_design_lists_given_as_dicts_keyed_by_name():
+    d = validate_design({"data": {"Loan": "id, amount", "Row": {"shape": "dict"}},
+                         "interfaces": {"subtract": {"kind": "function", "signature": "subtract(a, b)", "file": "calc.py"},
+                                        "GET /loans": "list loans"}})
+    assert d["data"] == [{"name": "Loan", "shape": "id, amount"}, {"name": "Row", "shape": "dict"}]
+    assert d["interfaces"][0] == {"name": "subtract", "kind": "function", "signature": "subtract(a, b)", "file": "calc.py"}
+    assert d["interfaces"][1] == {"name": "GET /loans", "kind": "function", "signature": "list loans", "file": ""}

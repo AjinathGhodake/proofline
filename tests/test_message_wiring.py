@@ -360,10 +360,10 @@ def test_ask_human_answers_a_question_and_keeps_waiting(orch_env, monkeypatch):
         if len(sleeps) == 1:
             write_answer(orch_env, "what do you mean by CSV?")
         elif len(sleeps) == 3:
-            write_answer(orch_env, "yes, one CSV per loan")
+            write_answer(orch_env, "one CSV per loan")
     monkeypatch.setattr(orchestrator.time, "sleep", fake_sleep)
     ask_human(ctx)
-    assert ctx.state["answers"] == ["yes, one CSV per loan"]
+    assert ctx.state["answers"] == ["one CSV per loan"]
     assert "what do you mean by CSV?" in ctx.state["answers_seen"]
     assert orch_env.events("human.reply")[-1]["text"] == "It means ..."
     assert len(orch_env.llm.calls) == 3  # the question was read once, not on every poll
@@ -558,11 +558,11 @@ def test_ask_human_applies_a_hint_sent_as_an_answer_and_keeps_waiting(orch_env, 
         if len(sleeps) == 1:
             write_answer(orch_env, "T04: use renderRoutes")
         elif len(sleeps) == 3:
-            write_answer(orch_env, "yes, one CSV per loan")
+            write_answer(orch_env, "one CSV per loan")
     monkeypatch.setattr(orchestrator.time, "sleep", fake_sleep)
     ask_human(ctx)
     assert task(orch_env, "T04")["guidance"] == ["use renderRoutes"]
-    assert ctx.state["answers"] == ["yes, one CSV per loan"]
+    assert ctx.state["answers"] == ["one CSV per loan"]
     assert len(orch_env.llm.calls) == 2
 
 
@@ -582,7 +582,7 @@ def test_free_text_answer_still_answers_assumptions(orch_env, monkeypatch):
     ctx.state["requirements"] = [{"id": "R1", "text": "Export", "priority": "must", "why": "", "acceptance": []}]
     ctx.cfg["ask"]["wait_s"] = 60
     orch_env.llm.script([route_json("answer")])
-    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, "yes, one CSV per loan"))
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, "one CSV per loan"))
     ask_human(ctx)
     assert ctx.state["assumptions"][0].startswith("Human answer to the open questions:")
     assert ctx.state["requirements"][0]["priority"] == "must"
@@ -653,7 +653,7 @@ def test_requirements_file_includes_leftover_answer(orch_env, monkeypatch):
 
 def test_question_event_lists_priorities(orch_env, monkeypatch):
     _prio_ask(orch_env, monkeypatch, "ok")
-    assert orch_env.events("human.question")[-1]["priorities"] == [{"id": "R3", "priority": "should"}]
+    assert orch_env.events("human.question")[-1]["priorities"] == [{"id": "R3", "priority": "should", "text": "Audit"}]
 
 
 @pytest.mark.parametrize("reply", ["Export for R3 should be CSV, one per loan", "R5 could also cover reruns"])

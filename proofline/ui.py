@@ -268,7 +268,12 @@ class Snapshotter:
                 self.human["questions"] += 1
                 self.human["pending"] = True
                 q = d.get("questions") or []
-                self.human["question"] = [str(x)[:500] for x in (q if isinstance(q, list) else [q])][:12]
+                lines = [str(x)[:500] for x in (q if isinstance(q, list) else [q])]
+                pr = [p for p in d.get("priorities") or [] if isinstance(p, dict)]
+                if pr:  # the priorities to confirm and how to reply, as lines the question list already shows
+                    lines += [f"{p.get('id')} [{p.get('priority')}]: {str(p.get('text') or '')[:200]}" for p in pr]
+                    lines.append("Reply ok, or e.g. R3 could, R5 must")
+                self.human["question"] = lines[:30]
             elif k in ("human.answer", "human.no_answer"):
                 self.human["pending"] = False
             if k in ("human.intervention", "human.answer"):

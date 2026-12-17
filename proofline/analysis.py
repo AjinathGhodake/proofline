@@ -25,7 +25,8 @@ def validate_analysis(obj) -> dict:
         raise Invalid("analysis must be a JSON object")
     a = {"summary": _s(obj.get("summary"), SUMMARY_MAX),
          "areas": [{"path": _s(x.get("path")), "role": _s(x.get("role"))}
-                   for x in _list(obj, "areas") if isinstance(x, dict) and _s(x.get("path"))][:CAPS["areas"]],
+                   for x in ({"path": y} if isinstance(y, str) else y for y in _list(obj, "areas"))  # a bare path from a weak model
+                   if isinstance(x, dict) and _s(x.get("path"))][:CAPS["areas"]],
          "reuse": [{"what": _s(x.get("what")), "where": _s(x.get("where"))}
                    for x in _list(obj, "reuse") if isinstance(x, dict) and _s(x.get("what"))][:CAPS["reuse"]]}
     for k in ("risks", "gaps", "questions"):
@@ -52,10 +53,12 @@ def facts_only(ctx) -> dict:
 
 def analyse(ctx, brief: str, overview: str) -> dict:
     try:
-        return ask_json(ctx, "plan", prompt("analysis", brief=brief, overview=overview), validate_analysis, "analysis")
+        a = ask_json(ctx, "plan", prompt("analysis", brief=brief, overview=overview), validate_analysis, "analysis")
     except Exception as e:  # the analysis must never stop a run
         ctx.ev.emit("analysis.fallback", reason=f"{type(e).__name__}: {e}"[:300])
         return facts_only(ctx)
+    ctx.ev.emit("analysis.done", areas=len(a["areas"]), risks=len(a["risks"]), questions=len(a["questions"]))
+    return a
 
 
 def analysis_md(a: dict) -> str:

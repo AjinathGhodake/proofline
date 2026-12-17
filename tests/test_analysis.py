@@ -172,7 +172,7 @@ def test_norm_req_priority():
     base = {"text": "t"}
     assert _norm_req({**base, "priority": "MUST"}, 1)["priority"] == "must"
     assert _norm_req({**base, "priority": " Could "}, 1)["priority"] == "could"
-    for bad in ("high", None, 3):
+    for bad in ("nope", None, 3):
         assert _norm_req({**base, "priority": bad}, 1)["priority"] == "should"
     assert _norm_req(base, 1)["priority"] == "should"
     assert norm_priority("nope") == "should"
@@ -228,4 +228,54 @@ def test_analysis_questions_become_assumptions(tmp_path, monkeypatch):
     monkeypatch.setattr(orchestrator, "ask_human", lambda c: None)
     orchestrator.phase_spec(ctx, None)
     assert ctx.state["assumptions"] == ["A1", "Analysis question: Q?"]
-    assert "Analysis question: Q?" in (ctx.run_dir / "spec" / "requirements.v1.md").read_text()
+    md = (ctx.run_dir / "spec" / "requirements.v1.md").read_text()
+    assert "## Questions for you\n- Q?" in md and "Analysis question" not in md
+
+
+
+def test_restart_during_the_wait_keeps_requirements(tmp_path, monkeypatch):
+    ctx = Ctx(tmp_path)
+    (ctx.run_dir / "spec" / "brief.md").write_text("add a thing", encoding="utf-8")
+    reqs = [{"id": "R1", "text": "t", "acceptance": ["x"], "priority": "could", "why": ""}]
+    ctx.state.update(asked=True, requirements=reqs, assumptions=["A1"])
+
+    def boom(*a):
+        raise AssertionError("requirements made again")
+    monkeypatch.setattr(orchestrator, "make_requirements", boom)
+    monkeypatch.setattr(orchestrator, "_overview", lambda c: "")
+    orchestrator.phase_spec(ctx, None)
+    assert ctx.state["requirements"] is reqs and ctx.state["phase"] == "plan"
+
+
+def test_fallback_analysis_is_not_also_done(tmp_path, monkeypatch):
+    ctx = Ctx(tmp_path)
+    (ctx.run_dir / "spec" / "brief.md").write_text("add a thing", encoding="utf-8")
+
+    def boom(*a, **k):
+        raise RuntimeError("kaboom")
+    monkeypatch.setattr(analysis, "ask_json", boom)
+    monkeypatch.setattr(orchestrator, "project_docs", lambda c: "docs")
+    phase_analysis(ctx, None)
+    assert [k for k, _ in ctx.ev.events if k.startswith("analysis.")] == ["analysis.fallback"]
+
+
+def test_requirements_md_puts_analysis_questions_apart():
+    from proofline.spec import requirements_md
+    md = requirements_md([{"id": "R1", "text": "t", "acceptance": []}], 1, ["A1", "Analysis question: Which DB?"])
+    assumptions, questions = md.split("## Questions for you")
+    assert "- A1" in assumptions and "Which DB?" not in assumptions
+    assert "- Which DB?" in questions
+
+
+def test_weak_model_priority_words():
+    from proofline.spec import norm_priority
+    for w in ("high", "Critical", "P0", "p1", "ESSENTIAL"):
+        assert norm_priority(w) == "must"
+    for w in ("low", "Nice", "optional", "P3"):
+        assert norm_priority(w) == "could"
+    assert norm_priority("medium") == "should"
+
+
+def test_analysis_areas_given_as_strings():
+    a = validate_analysis({"areas": ["calc.py", {"path": "db.py", "role": "storage"}, ""]})
+    assert a["areas"] == [{"path": "calc.py", "role": ""}, {"path": "db.py", "role": "storage"}]

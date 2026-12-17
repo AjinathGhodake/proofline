@@ -66,15 +66,19 @@ def ask_json(ctx, role: str, user: str, validate, tag: str, tries: int = 3, max_
 PRIORITIES = ("must", "should", "could")
 
 
+_PRIO_WORDS = {**{w: "must" for w in ("high", "critical", "p0", "p1", "essential")},
+               **{w: "could" for w in ("low", "nice", "nice to have", "nice-to-have", "optional", "p3")}}
+
+
 def norm_priority(x) -> str:
     x = str(x or "").strip().lower()
-    return x if x in PRIORITIES else "should"
+    return x if x in PRIORITIES else _PRIO_WORDS.get(x, "should")  # weak models answer in their own words
 
 
-_PRIO_CLAUSE = re.compile(r"^\s*(R\d+)\s*[:=\-]?\s*(must|should|could)\s*\.?\s*$", re.I)
+_PRIO_CLAUSE = re.compile(r"^\s*(R\d+)\s*(?:->|=>|[:=\-]|to\b)?\s*(must|should|could)\s*\.?\s*$", re.I)
 
 
-_OK_CLAUSE = re.compile(r"^\s*(ok|okay)\s*[.!]*\s*$", re.I)
+_OK_CLAUSE = re.compile(r"^\s*(ok|okay|yes|y|looks good|lgtm|fine|approved|confirm|confirmed)\s*[.!]*\s*$", re.I)
 
 
 def priority_clauses(text: str) -> tuple[list[tuple[str, str]], list[str], bool]:
@@ -190,9 +194,22 @@ def requirements_md(reqs: list[dict], version: int, assumptions=()) -> str:
             lines.append(f"_Why: {r['why']}_")
         lines += [f"- {a}" for a in r.get("acceptance", [])]
         lines.append("")
-    if assumptions:
-        lines += ["## Assumptions", *[f"- {a}" for a in assumptions], ""]
+    assumed, asked = split_questions(assumptions)
+    if assumed:
+        lines += ["## Assumptions", *[f"- {a}" for a in assumed], ""]
+    if asked:
+        lines += ["## Questions for you", *[f"- {q}" for q in asked], ""]
     return "\n".join(lines)
+
+
+QUESTION_PREFIX = "Analysis question: "
+
+
+def split_questions(assumptions) -> tuple[list[str], list[str]]:
+    """The assumptions, and the analysis's open questions (kept in the same state list with a prefix) apart."""
+    assumed = [a for a in assumptions or [] if not str(a).startswith(QUESTION_PREFIX)]
+    asked = [str(a)[len(QUESTION_PREFIX):] for a in assumptions or [] if str(a).startswith(QUESTION_PREFIX)]
+    return assumed, asked
 
 
 def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict:
@@ -254,8 +271,24 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
 
 # ------------------------------------------------------------------ planning
 
+def _split_names(text: str) -> list[str]:
+    """One string of names, split on `;`, newlines and the commas outside brackets (`subtract(a, b)` stays whole)."""
+    out, cur, depth = [], "", 0
+    for ch in text:
+        depth = max(0, depth + (ch in "([{<") - (ch in ")]}>"))
+        if ch in ";\n" or (ch == "," and not depth):
+            out.append(cur)
+            cur, depth = "", 0
+        else:
+            cur += ch
+    return out + [cur]
+
+
 def _names(x) -> list[str]:
-    """The names a task consumes or produces: at most 6 strings of at most 200 characters; anything else is dropped."""
+    """The names a task consumes or produces: at most 6 strings of at most 200 characters; anything else is dropped.
+    A weak model's single string of names is split first."""
+    if isinstance(x, str):
+        x = _split_names(x)
     return [s[:200] for s in (v.strip() for v in x if isinstance(v, str)) if s][:6] if isinstance(x, list) else []
 
 
