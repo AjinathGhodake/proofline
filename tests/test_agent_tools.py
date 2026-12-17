@@ -494,3 +494,27 @@ def test_git_rm_removes_a_staged_new_migration_file(tb):
     obs = tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/0009_new.sql"}))
     assert obs.ok, obs.text
     assert not (root / "apps/api/drizzle/0009_new.sql").exists()
+
+
+def test_custom_migration_is_refused(tb):
+    (tb.ctx.root / "gen.py").write_text("open('generated.txt', 'w').write('x')\n")
+    _migrations(tb)
+    for cmd in ("python gen.py --custom", "python gen.py --custom --name=x", "python gen.py --customize"):
+        o = tb.run(Action("run", {"cmd": cmd}))
+        assert not o.ok and "--custom makes an empty migration for hand-written SQL; change the schema and run the plain command" in o.text
+    assert not (tb.ctx.root / "generated.txt").exists()
+    assert tb.run(Action("run", {"cmd": "python gen.py"})).ok
+
+
+def test_git_rm_unlinks_an_untracked_migration_file(tb):
+    from proofline.repo import Git as RealGit
+    root = tb.ctx.root
+    tb.ctx.git = RealGit(root)
+    (root / "apps/api/drizzle").mkdir(parents=True)
+    (root / "apps/api/drizzle/0001_x.sql").write_text("select 1;\n")  # untracked, never staged
+    _migrations(tb)
+    obs = tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/0001_x.sql"}))
+    assert obs.ok, obs.text
+    assert not (root / "apps/api/drizzle/0001_x.sql").exists() and "apps/api/drizzle/0001_x.sql" in tb.changed
+    obs = tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/0404_missing.sql"}))
+    assert not obs.ok and "did not match" in obs.text

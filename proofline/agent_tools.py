@@ -654,6 +654,9 @@ class Toolbox:
         if pre is None:
             return self._bad("command not allowed; allowed prefixes: " + ", ".join(" ".join(c) for c in allowed)
                              + ". To type-check use the check action.")
+        gens = [shlex.split(str(m.get("cmd") or "")) for m in self.ctx.tc.get("migrations") or [] if m.get("cmd")]
+        if any(argv[:len(g)] == g for g in gens if g) and any(tok.startswith("--custom") for tok in argv[len(pre):]):
+            return self._bad("--custom makes an empty migration for hand-written SQL; change the schema and run the plain command")
         for tok in argv[len(pre):]:
             vals = [tok, *re.split(r"[=:,\s]+", tok)]  # values nest: --flag=x, -o key=x, "addopts=--flag x"
             if tok.lower().startswith(_BAD_FLAGS):
@@ -681,11 +684,14 @@ class Toolbox:
                 return self._bad(f"git rm is only allowed inside the migrations folder ({', '.join(outs) or 'none here'}): {p}")
             rels.append(p)
         header = f"[git rm {' '.join(rels)[:80]}]"
-        try:
-            self.ctx.git("rm", "-f", "-q", "--", *rels)  # -f: a staged-new file refuses plain rm
-        except GitError as e:
-            return Observation(header + "\n" + str(e), ok=False, header=header)
         for p in rels:
+            try:
+                self.ctx.git("rm", "-f", "-q", "--", p)  # -f: a staged-new file refuses plain rm
+            except GitError as e:
+                f = Path(self.ctx.root) / p
+                if "did not match any files" not in str(e) or not f.is_file():
+                    return Observation(header + "\n" + str(e), ok=False, header=header)
+                f.unlink()  # an untracked file git has no record of; the fence above already holds
             if p not in self.changed:
                 self.changed.append(p)
         return Observation(header + "\nremoved", header=header)
