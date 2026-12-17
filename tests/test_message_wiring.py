@@ -574,3 +574,41 @@ def test_plan_leaves_out_requirements_removed_before_planning(orch_env, monkeypa
     monkeypatch.setattr(orchestrator, "_plan", lambda c, reqs, *a, **k: seen.append([r["id"] for r in reqs]) or [])
     orchestrator.phase_plan(ctx, None)
     assert seen == [["R1"]]
+
+
+def test_free_text_answer_still_answers_assumptions(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["CSV per loan?"]
+    ctx.state["requirements"] = [{"id": "R1", "text": "Export", "priority": "must", "why": "", "acceptance": []}]
+    ctx.cfg["ask"]["wait_s"] = 60
+    orch_env.llm.script([route_json("answer")])
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, "yes, one CSV per loan"))
+    ask_human(ctx)
+    assert ctx.state["assumptions"][0].startswith("Human answer to the open questions:")
+    assert ctx.state["requirements"][0]["priority"] == "must"
+
+
+def test_priority_reply_is_not_routed_and_keeps_other_text(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["CSV per loan?"]
+    ctx.state["requirements"] = [{"id": "R3", "text": "Audit", "priority": "should", "why": "", "acceptance": []}]
+    ctx.cfg["ask"]["wait_s"] = 60
+    (ctx.run_dir / "spec").mkdir(exist_ok=True)
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, "R3 could, one CSV per loan"))
+    ask_human(ctx)  # no LLM script: the router must not be called
+    assert ctx.state["requirements"][0]["priority"] == "could"
+    assert ctx.state["assumptions"][0] == "Human answer to the open questions: one CSV per loan"
+    assert not orch_env.llm.calls
+
+
+def test_change_request_without_model_diff_gets_priority(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state.update(crs=[], cr_pending=[], req_history=[], req_version=1, stale_tests=[], tasks=[])
+    ctx.state["requirements"] = [{"id": "R1", "text": "x", "status": "unchanged", "priority": "must", "why": "", "acceptance": ["a"]}]
+    (ctx.run_dir / "spec").mkdir(exist_ok=True)
+    monkeypatch.setattr(orchestrator, "diff_requirements", lambda c, reqs, t, v: {"requirements": [dict(reqs[0])], "summary": ""})
+    monkeypatch.setattr(orchestrator, "_plan", lambda c, reqs, extra="", max_tasks=None: [])
+    cr = {"key": "cr:1", "source": "file", "ref": "cr.md", "text": "add dark mode", "arrived_at": 0, "hash": "h"}
+    orchestrator.apply_cr(ctx, cr)
+    added = [r for r in ctx.state["requirements"] if r.get("status") == "added"]
+    assert len(added) == 1 and added[0]["priority"] == "should" and added[0]["why"] == ""

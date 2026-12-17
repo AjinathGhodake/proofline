@@ -108,3 +108,77 @@ def test_late_answer_applies_to_later_tasks(tmp_path):
     assert absorb_late_answer(ctx) is False  # applied once
     kinds = [json.loads(l)["kind"] for l in (ctx.run_dir / "events.jsonl").read_text().splitlines()]
     assert kinds[-1] == "human.answer_applied"
+
+
+# ------------------------------------------------------------------ priority alignment
+
+def prio_ctx(tmp_path, wait_s, assumptions=()):
+    ctx, cfg = fake_ctx(tmp_path, wait_s)
+    (ctx.run_dir / "spec").mkdir()
+    ctx.state["assumptions"] = list(assumptions)
+    ctx.state["requirements"] = [
+        {"id": "R1", "text": "Export loans", "priority": "must", "why": "core", "acceptance": []},
+        {"id": "R2", "text": "Dark mode", "priority": "should", "why": "", "acceptance": []},
+        {"id": "R3", "text": "Audit log", "priority": "should", "why": "", "acceptance": []}]
+    return ctx
+
+
+def answer_soon(ctx, text):
+    """ask_human clears ANSWER.txt when it asks, so the reply arrives while it waits."""
+    def put():
+        time.sleep(0.5)
+        (ctx.run_dir / "ANSWER.txt").write_text(text)
+    threading.Thread(target=put, daemon=True).start()
+
+
+def event_kinds(ctx):
+    return [json.loads(l)["kind"] for l in (ctx.run_dir / "events.jsonl").read_text().splitlines()]
+
+
+def test_apply_priority_answer():
+    from proofline.spec import apply_priority_answer
+    reqs = [{"id": f"R{i}", "priority": "should"} for i in (1, 2, 3)]
+    changes, unknown = apply_priority_answer(reqs, "R2 could, r3: MUST, R99 must, also add dark mode")
+    assert changes == [{"id": "R2", "from": "should", "to": "could"}, {"id": "R3", "from": "should", "to": "must"}]
+    assert unknown == ["R99"]
+    assert [r["priority"] for r in reqs] == ["should", "could", "must"]
+
+
+def test_ok_confirms_without_changes(tmp_path):
+    ctx = prio_ctx(tmp_path, wait_s=20)
+    answer_soon(ctx, "ok")
+    ask_human(ctx)
+    assert ctx.state["priorities_confirmed"] is True
+    assert [r["priority"] for r in ctx.state["requirements"]] == ["must", "should", "should"]
+    aligned = [json.loads(l) for l in (ctx.run_dir / "events.jsonl").read_text().splitlines() if '"priority.aligned"' in l]
+    assert aligned[0]["data"]["changes"] == [] and aligned[0]["data"]["confirmed"] is True
+
+
+def test_priority_reply_rewrites_requirements(tmp_path):
+    ctx = prio_ctx(tmp_path, wait_s=20, assumptions=["Prices are in INR"])
+    answer_soon(ctx, "R2 could, R99 must")
+    ask_human(ctx)
+    assert ctx.state["requirements"][1]["priority"] == "could"
+    assert "## R2 [COULD]" in (ctx.run_dir / "spec" / "requirements.v1.md").read_text()
+    assert ctx.state["priorities_confirmed"] is True
+    ev = [json.loads(l) for l in (ctx.run_dir / "events.jsonl").read_text().splitlines() if '"priority.aligned"' in l][0]
+    assert ev["data"]["unknown"] == ["R99"] and ev["data"]["changes"][0]["id"] == "R2"
+
+
+def test_ask_human_asks_when_only_priorities(tmp_path):
+    ctx = prio_ctx(tmp_path, wait_s=1)
+    ask_human(ctx)
+    q = [json.loads(l) for l in (ctx.run_dir / "events.jsonl").read_text().splitlines()][0]
+    assert q["kind"] == "human.question"
+    text = (ctx.run_dir / "QUESTIONS.md").read_text()
+    assert "R1 [must]" in text and "Reply ok, or e.g. R3 could, R5 must" in text
+    assert "priority.unconfirmed" in event_kinds(ctx) and ctx.state["priorities_confirmed"] is False
+
+
+def test_no_wait_keeps_model_priorities(tmp_path):
+    ctx = prio_ctx(tmp_path, wait_s=0)
+    ask_human(ctx)
+    kinds = event_kinds(ctx)
+    assert "human.question" not in kinds and "priority.unconfirmed" in kinds
+    assert ctx.state["priorities_confirmed"] is False
+    assert [r["priority"] for r in ctx.state["requirements"]] == ["must", "should", "should"]

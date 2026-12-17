@@ -71,6 +71,28 @@ def norm_priority(x) -> str:
     return x if x in PRIORITIES else "should"
 
 
+_PRIO_RE = re.compile(r"\b(R\d+)\s*[:=\-]?\s*(must|should|could)\b", re.I)
+
+
+def apply_priority_answer(reqs: list[dict], answer: str) -> tuple[list[dict], list[str]]:
+    """Read lines like `R3 could, r5: MUST` from a person's reply and set those requirements' priorities in place.
+    Returns the changes ({id, from, to}) and the ids that match no requirement."""
+    by_id = {r["id"].upper(): r for r in reqs}
+    changes, unknown = [], []
+    for rid, level in _PRIO_RE.findall(answer or ""):
+        rid, level = rid.upper(), level.lower()
+        r = by_id.get(rid)
+        if r is None:
+            if rid not in unknown:
+                unknown.append(rid)
+            continue
+        old = norm_priority(r.get("priority"))
+        if old != level:
+            changes.append({"id": rid, "from": old, "to": level})
+        r["priority"] = level
+    return changes, unknown
+
+
 def _norm_req(r: dict, i: int) -> dict:
     rid = str(r.get("id") or f"R{i}").strip().upper()
     if not re.fullmatch(r"R\d+", rid):

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import signal
 import sys
 import threading
@@ -22,7 +23,7 @@ from .index import Index, build as build_index
 from .repo import Git, list_files, repo_map
 from . import browser, floor, messages
 from .report import write_handover, write_pack
-from .spec import diff_requirements, make_requirements, plan_tasks, requirements_md
+from .spec import apply_priority_answer, diff_requirements, make_requirements, plan_tasks, render_reqs, requirements_md
 from .toolchain import detect, is_test_path, wrap
 from .util import clock, log_command, read_json, run as run_cmd, trim_output, write_json
 from .worker import fix_regression, run_task
@@ -357,13 +358,23 @@ def ask_human(ctx: Ctx):
     its assumptions on purpose. Either way the decision is written down."""
     st = ctx.state
     qs = st.get("assumptions") or []
+    reqs = [r for r in st.get("requirements") or [] if r.get("status") != "removed"]
     wait = float((ctx.cfg.get("ask") or {}).get("wait_s") or 0)
-    if not qs or wait <= 0 or st.get("asked"):
+    if (not qs and not reqs) or st.get("asked"):
+        return
+    if wait <= 0:
+        if reqs:
+            st["priorities_confirmed"] = False
+            ctx.ev.emit("priority.unconfirmed", reason="no wait", kept="the model's priorities")
         return
     st["asked"] = True
     ap = answer_path(ctx.cfg)
     ap.unlink(missing_ok=True)
-    text = "The brief was unclear. I assumed:\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(qs, 1))
+    text = ("The brief was unclear. I assumed:\n" + "\n".join(f"{i}. {q}" for i, q in enumerate(qs, 1))
+            if qs else "")
+    if reqs:
+        text += ("\n\n" if text else "") + "Priorities I set:\n" + render_reqs(reqs) + \
+                "\n\nReply ok, or e.g. R3 could, R5 must"
     (ctx.run_dir / "QUESTIONS.md").write_text(text + f"\n\nAnswer with: proofline answer <config> \"...\" "
                                              f"(waiting up to {int(wait)} s)\n", encoding="utf-8")
     ctx.ev.emit("human.question", questions=qs, wait_s=wait)
@@ -375,6 +386,15 @@ def ask_human(ctx: Ctx):
         if ap.exists():
             ans = ap.read_text(encoding="utf-8").strip()
             if ans and ans not in (st.get("answers_seen") or []):
+                if reqs and (_PRIO_ANSWER.search(ans) or ans.lower().strip(" .!") in ("ok", "okay")):
+                    rest = _answer_priorities(ctx, reqs, ans)  # before routing: "R3 could" reads like a command
+                    st["priorities_confirmed"] = True
+                    if rest:
+                        messages.record(ctx, _answer_cr(ans), {"kind": "answer"}, "applied as the answer to the open questions")
+                        st.setdefault("answers", []).append(rest)
+                        st["assumptions"] = [f"Human answer to the open questions: {rest}"] + qs
+                    ctx.save()
+                    return
                 r = messages.route(ctx, ans)
                 if r.get("kind") == "question":  # a question back, not an answer: reply and keep waiting
                     st.setdefault("answers_seen", []).append(ans)
@@ -398,6 +418,25 @@ def ask_human(ctx: Ctx):
                 return
         time.sleep(2)
     ctx.ev.emit("human.no_answer", decision="kept the assumptions above, on purpose")
+    if reqs:
+        st["priorities_confirmed"] = False
+        ctx.ev.emit("priority.unconfirmed", reason="no answer", kept="the model's priorities")
+
+
+_PRIO_ANSWER = re.compile(r"\bR\d+\s*[:=\-]?\s*(must|should|could)\b", re.I)
+
+
+def _answer_priorities(ctx, reqs: list[dict], ans: str) -> str:
+    """Apply `R3 could, R5 must` from a reply, rewrite the requirements file, and return what is left of the reply."""
+    changes, unknown = apply_priority_answer(reqs, ans)
+    st = ctx.state
+    if changes:
+        (ctx.run_dir / "spec" / "requirements.v1.md").write_text(
+            requirements_md(st["requirements"], 1, st.get("assumptions") or []), encoding="utf-8")
+    ctx.ev.emit("priority.aligned", changes=changes, unknown=unknown, confirmed=True)
+    rest = re.sub(r"^\s*(ok|okay)\b", " ", _PRIO_ANSWER.sub(" ", ans), flags=re.I)
+    rest = re.sub(r"\s+", " ", re.sub(r"[,;]+", " ", rest)).strip(" .!")
+    return rest if re.search(r"\w", rest) else ""
 
 
 def requeue_blocked(ctx) -> bool:
@@ -650,7 +689,8 @@ def apply_cr(ctx: Ctx, cr: dict):
     if not (mod or add or rem):  # model saw no change: never ignore a CR
         nxt = max(int(r["id"][1:]) for r in new) + 1
         new.append({"id": f"R{nxt}", "text": rec["text"][:2000], "status": "added",
-                    "acceptance": ["WHEN the change request is implemented THEN its described behaviour works"]})
+                    "acceptance": ["WHEN the change request is implemented THEN its described behaviour works"],
+                    "priority": "should", "why": ""})
         add = [f"R{nxt}"]
     touched = set(mod) | set(rem)
     stale, superseded = [], []
