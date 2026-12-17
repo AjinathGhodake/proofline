@@ -129,3 +129,37 @@ def test_phase_analysis_writes_file_and_skips_on_resume(tmp_path, monkeypatch):
     ctx.state["phase"] = "analysis"
     phase_analysis(ctx, None)
     assert len(calls) == 1 and ctx.state["phase"] == "spec"
+
+
+def test_analyse_falls_back_on_any_exception(tmp_path, monkeypatch):
+    ctx = Ctx(tmp_path)
+
+    def boom(*a, **k):
+        raise RuntimeError("kaboom")
+    monkeypatch.setattr(analysis, "ask_json", boom)
+    a = analyse(ctx, "brief", "overview")
+    assert a["summary"].startswith("Facts only")
+    assert ctx.ev.events[0][0] == "analysis.fallback"
+    assert ctx.ev.events[0][1]["reason"] == "RuntimeError: kaboom"
+
+
+def test_analysis_prompt_has_no_duplicate_test_list():
+    from proofline.spec import prompt
+    assert "TEST FILES" not in prompt("analysis", brief="b", overview="o")
+
+
+def test_plan_prompt_gets_analysis(tmp_path, monkeypatch):
+    ctx = Ctx(tmp_path)
+    ctx.cfg = {"tasks": {"max_tasks": 5}}
+    seen = {}
+
+    def fake_plan(ctx_, reqs, files, rmap, tests, extra="", **kw):
+        seen["extra"] = extra
+        return []
+    monkeypatch.setattr(orchestrator, "plan_tasks", fake_plan)
+    monkeypatch.setattr(orchestrator, "project_docs", lambda c: "docs")
+    orchestrator._plan(ctx, [])
+    assert "ANALYSIS OF THE EXISTING SYSTEM" not in seen["extra"]
+    ctx.state["analysis"] = validate_analysis({"summary": "does stuff"})
+    orchestrator._plan(ctx, [])
+    assert "ANALYSIS OF THE EXISTING SYSTEM" in seen["extra"] and "does stuff" in seen["extra"]

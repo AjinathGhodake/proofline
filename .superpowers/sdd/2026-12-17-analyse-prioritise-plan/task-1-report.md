@@ -14,3 +14,9 @@ RED: ImportError, cannot import name 'analysis' (collection error), saved in tas
 - Role `plan` only; one ask_json call.
 - Old state resume: orchestrator line ~161 (resume sets phase tasks/spec) untouched; spec-phase states have no analysis, so `_overview` unchanged for them.
 - analysis_md hard-capped at 6000 chars by truncation.
+
+## Fix round 1
+- `_plan` now appends the analysis block to `extra` for `plan_tasks` (covers the plan phase and CR re-plans).
+- `analyse` falls back to `facts_only` on any Exception (reason = "Type: message").
+- Dropped the duplicate TEST FILES list from the analysis prompt (repo map keeps its `# tests` section).
+- RED (before fix): test_plan_prompt_gets_analysis failed (extra empty), saved in task-1-red-fix1.txt. GREEN: full suite 509 passed.

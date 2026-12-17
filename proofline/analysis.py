@@ -51,13 +51,10 @@ def facts_only(ctx) -> dict:
 
 
 def analyse(ctx, brief: str, overview: str) -> dict:
-    tests = [f for f in ctx.files() if is_test_path(f)]
-    shown = "\n".join(tests[:60]) + (f"\n... and {len(tests) - 60} more" if len(tests) > 60 else "")
     try:
-        return ask_json(ctx, "plan", prompt("analysis", brief=brief, overview=overview, tests=shown or "(none)"),
-                        validate_analysis, "analysis")
-    except Invalid as e:
-        ctx.ev.emit("analysis.fallback", reason=str(e)[:300])
+        return ask_json(ctx, "plan", prompt("analysis", brief=brief, overview=overview), validate_analysis, "analysis")
+    except Exception as e:  # the analysis must never stop a run
+        ctx.ev.emit("analysis.fallback", reason=f"{type(e).__name__}: {e}"[:300])
         return facts_only(ctx)
 
 

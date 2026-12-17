@@ -603,6 +603,8 @@ def _plan(ctx: Ctx, reqs, extra="", max_tasks=None) -> list[dict]:
     files = ctx.files()
     tests = [f for f in files if is_test_path(f)]
     rmap = repo_map(ctx.root, files, is_test_path, 12000, index=ctx.index)
+    if ctx.state.get("analysis"):
+        extra += "\n\nANALYSIS OF THE EXISTING SYSTEM:\n" + analysis_md(ctx.state["analysis"])
     return plan_tasks(ctx, reqs, files, rmap, tests, extra=extra + clarifications(ctx), docs=project_docs(ctx),
                       max_tasks=max_tasks or int(ctx.cfg["tasks"]["max_tasks"]))
 

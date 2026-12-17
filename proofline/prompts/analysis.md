@@ -6,9 +6,6 @@ $brief
 CODEBASE OVERVIEW:
 $overview
 
-TEST FILES:
-$tests
-
 Rules:
 - Use only what the overview shows. Do not guess at files you cannot see.
 - "areas": the files or folders the problem statement touches, each with a plain one-line role.
