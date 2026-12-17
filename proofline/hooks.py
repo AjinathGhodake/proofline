@@ -44,7 +44,8 @@ BRIEF_MAX = 1500
 
 def scout_first(ctx, t):
     """Opt-in (tasks.scout_first): one read-only scout before the loop, once per attempt; its answer becomes
-    t["scout_brief"] for the opening message. A failed scout leaves no brief and does not retry in this attempt."""
+    t["scout_brief"] for the opening message. A failed scout leaves no brief and does not retry in this attempt.
+    It keeps to the task's deadline (t["_deadline"], set by run_task around the pre_task hooks)."""
     cfg = ctx.cfg["tasks"]
     if not cfg.get("scout_first") or cfg.get("worker", "agent") not in ("agent", "ladder"):
         return
@@ -59,7 +60,8 @@ def scout_first(ctx, t):
     t["scout_brief_attempt"] = n
     t.pop("scout_brief", None)  # an earlier attempt's brief is stale
     tb = Toolbox(ctx, t, ctx.git.head(), guess_test_file(ctx, t, t["files"]))
-    obs, tokens = run_scout(ctx, t, tb, SCOUT_Q.format(title=t.get("title", ""), steps=t.get("steps", "")), f"{t['id']}-a{n}-scout0")
+    obs, tokens = run_scout(ctx, t, tb, SCOUT_Q.format(title=t.get("title", ""), steps=t.get("steps", "")), f"{t['id']}-a{n}-scout0",
+                             t.get("_deadline"))
     t["scout_tokens"] = int(t.get("scout_tokens") or 0) + tokens
     if obs.ok:
         brief = obs.text.partition("\n")[2][:BRIEF_MAX].strip()  # the text after the "[scout answer]" header
@@ -76,8 +78,9 @@ def wander_guard(ctx, t, a, obs, st):
     st["wander_warned"] = True
     ctx.ev.emit("hook.wander_guard", task=(t or {}).get("id"), step=st.get("step"))
     from .agent_tools import Observation
-    return Observation(obs.text + "\n[half your steps are used and no code is changed yet: stop exploring, make the change now; "
-                       "ask a scout if one question still blocks you]", obs.ok, obs.header)
+    ask = "; ask a scout if one question still blocks you" if int(st.get("scouts", 0)) < int(st.get("scouts_max", 0) or 0) else ""
+    return Observation(obs.text + f"\n[half your steps are used and no code is changed yet: stop exploring, make the change now{ask}]",
+                       obs.ok, obs.header)
 
 
 class Hooks:
@@ -156,9 +159,11 @@ class Hooks:
                 _err(ctx, "pre_action", h["cmd"], f"exit {p.returncode}")
         return None
 
-    def post_action(self, ctx, t, a: Action, obs: Observation, st: dict) -> Observation:
+    def post_action(self, ctx, t, a: Action, obs: Observation, st: dict, builtins: bool = True,
+                    shell: bool = True) -> Observation:
+        """builtins/shell=False skip that kind: a read batch runs shell hooks per item and built-ins once on the whole."""
         from .agent_tools import Observation
-        for fn in self.fns["post_action"]:  # chained: each built-in sees the observation the last one produced
+        for fn in self.fns["post_action"] if builtins else []:  # chained: each built-in sees the observation the last one produced
             r = self._try(ctx, "post_action", fn, t, a, obs, st)
             if r is None:
                 continue
@@ -166,7 +171,7 @@ class Hooks:
                 obs = r
             else:
                 _err(ctx, "post_action", "builtin", f"returned {type(r).__name__}, not an Observation")
-        for h, p in self._shell(ctx, "post_action", t, a, obs):
+        for h, p in self._shell(ctx, "post_action", t, a, obs) if shell else []:
             if p.returncode:
                 _err(ctx, "post_action", h["cmd"], f"exit {p.returncode}")
                 continue

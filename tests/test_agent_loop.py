@@ -984,3 +984,11 @@ def test_review_without_run_made_test_edits_has_no_such_line(loop_env):
     loop_env.script(happy())
     assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
     assert "earlier tasks of this run" not in asked[0]
+
+
+def test_a_read_batch_gets_one_budget_hint(loop_env):
+    loop_env.ctx.cfg["tasks"]["max_steps"] = 6
+    batch = json.dumps([{"action": "ls"}, {"action": "ls", "dir": "."}, {"action": "read", "path": "calc.py"}])
+    loop_env.script([ls(), ls(), batch] + happy())
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    assert loop_env.observations()[2].count("steps left") == 1

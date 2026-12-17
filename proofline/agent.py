@@ -242,22 +242,29 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
             t["start_after"] = refs[refs.index(strong[0]) - 1]
     pin = t.get("start_after")  # kept until the attempt ends, so a resume after a crash starts on the same model
     models: list[str] = []
-    st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False, "prompt_tokens": 0,
+    scouts_max = int(tcfg.get("scouts_per_attempt") or 0)
+    used = t.get("scouts_used") or {}
+    if used.get("attempt") != attempt_no:  # the cap is per task attempt, shared by the ladder's loop rungs
+        used = {"attempt": attempt_no, "count": 0}
+    t["scouts_used"] = used
+    # a pre-task scout's tokens count toward this attempt's token cap, charged once (to its first loop)
+    st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False,
+          "prompt_tokens": int(t.pop("scout_tokens", 0) or 0),
           "reviews": t.get("review_rounds_used", 0) if ladder else 0, "max_steps": max_steps,
-          "changed": tb.changed, "test_file": test_file, "scouts": 0}
+          "changed": tb.changed, "test_file": test_file, "scouts": used["count"], "scouts_max": scouts_max}
     H = hooks.get(ctx)
 
-    def act_with_hooks(b):
+    def act_with_hooks(b, builtins=True):
         """One tool action between the pre_action and post_action hooks; a pre_action block replaces the run."""
         o = H.pre_action(ctx, t, b, st)
-        return H.post_action(ctx, t, b, o if o is not None else tb.run(b), st)
-    scouts_max = int(tcfg.get("scouts_per_attempt") or 0)
+        return H.post_action(ctx, t, b, o if o is not None else tb.run(b), st, builtins=builtins)
     actions = tuple(x for x in ACTIONS if (ladder or x != "note") and (scouts_max or x != "scout"))  # only the ladder reads run notes
-    pinned = False  # the observation being built is a scout answer: kept whole by compact()
+    pinned = ""  # a scout answer: its own message, kept whole by compact(); what hooks add goes in the next, unpinned
 
     def scout(b):
         """A scout between the same hooks as a tool action (its own child steps get none). A pre_action block or the
-        per-attempt cap costs the parent this turn but starts no scout."""
+        per-attempt cap costs the parent this turn but starts no scout. Returns (observation, answer to pin): the
+        answer alone is pinned, so a hint a post_action hook added is not carried for the rest of the attempt."""
         blocked = H.pre_action(ctx, t, b, st)
         question = str(b.args.get("question") or "").strip()
         if blocked is not None:
@@ -267,10 +274,13 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
         elif st["scouts"] >= scouts_max:
             o = Observation(f"[scout refused]\nno scouts left: this attempt used all {scouts_max}; read the code yourself", ok=False)
         else:
-            st["scouts"] += 1
+            st["scouts"] = used["count"] = st["scouts"] + 1
             o, tokens = run_scout(ctx, t, tb, question, f"{tid}-a{attempt_no}-scout{st['scouts']}", deadline)
             st["prompt_tokens"] += tokens
-        return H.post_action(ctx, t, b, o, st), blocked is None and o.ok  # only an answer is ok
+        hooked = H.post_action(ctx, t, b, o, st)
+        if blocked is None and o.ok and hooked.text.startswith(o.text):  # only an answer is ok
+            return Observation(hooked.text[len(o.text):].lstrip("\n"), hooked.ok, hooked.header), o.text
+        return hooked, ""
     invalid = 0
     refused: dict[tuple, int] = {}
 
@@ -354,10 +364,11 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                 ran = [{"action": b.name, **b.args} for b in batch]
                 messages[-1]["content"] = json.dumps(ran, ensure_ascii=False)
                 action, args = "+".join(b.name for b in batch), json.dumps(ran, ensure_ascii=False)[:200]
-                parts = [act_with_hooks(b) for b in batch]
+                parts = [act_with_hooks(b, builtins=False) for b in batch]  # shell hooks per item
                 header = " ".join(o.header or o.text.splitlines()[0][:120] for o in parts)  # the line a cleared result keeps
                 obs = Observation(header + "\n\n" + "\n\n".join(o.text for o in parts), ok=all(o.ok for o in parts),
                                   header=header)
+                obs = H.post_action(ctx, t, batch[-1], obs, st, shell=False)  # built-ins once, on the whole batch
                 if batch[-1].note:
                     obs.text += f"\n[note: {batch[-1].note}]"
             else:
@@ -424,9 +435,12 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                 st["last_fail"] = " ".join(" ".join(obs.text.splitlines()[:3]).split())[:300]
             if tb.todo and action != "plan":
                 obs.text += "\n[your plan]\n" + "\n".join(f"- {x}" for x in tb.todo)
-            messages.append({"role": "user", "content": obs.text, **({"pin": True} if pinned else {})})
-            pinned = False
-            logged(rep, action, args, obs.ok, len(obs.text))
+            if pinned:
+                messages.append({"role": "user", "content": pinned, "pin": True})
+            if obs.text or not pinned:
+                messages.append({"role": "user", "content": obs.text})
+            logged(rep, action, args, obs.ok, len(pinned) + len(obs.text))
+            pinned = ""
         _restore(ctx, base, None)
         st["ended"] = (f"step budget used up after {st['step']} steps; last failure: "
                        f"{st['last_fail'] or st['last_gate'] or 'none recorded'}")

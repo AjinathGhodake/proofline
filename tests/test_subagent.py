@@ -128,7 +128,7 @@ def test_scout_first_brief_reaches_the_opening(loop_env):
     assert [c["role"] for c in loop_env.calls[:2]] == ["fast", "edit"]
     opening = loop_env.transcript()["messages"][1]["content"]
     assert "WHAT A SCOUT FOUND" in opening and "edit calc.py add subtract below add" in opening
-    assert loop_env.t["scout_brief_attempt"] == 1 and loop_env.t["scout_tokens"] == 10
+    assert loop_env.t["scout_brief_attempt"] == 1 and "scout_tokens" not in loop_env.t  # charged to the loop
     assert (loop_env.ctx.run_dir / "transcripts" / "T01-a1-scout0.json").exists()
 
 
@@ -147,7 +147,7 @@ def test_scout_first_failure_leaves_no_brief_and_does_not_retry(loop_env):
     loop_env.ctx.cfg["tasks"]["scout_steps"] = 1
     loop_env.script([act(action="ls", dir=".")] + happy())
     assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
-    assert "scout_brief" not in loop_env.t and loop_env.t["scout_brief_attempt"] == 1 and loop_env.t["scout_tokens"] == 10
+    assert "scout_brief" not in loop_env.t and loop_env.t["scout_brief_attempt"] == 1
     assert "WHAT A SCOUT FOUND" not in loop_env.transcript()["messages"][1]["content"]
     loop_env.ctx.hooks.pre_task(loop_env.ctx, loop_env.t)  # same attempt: no second scout
     assert len(loop_env.events("agent.scout")) == 1
@@ -191,3 +191,74 @@ def test_scout_first_new_attempt_drops_a_stale_brief(loop_env):
     loop_env.script([act(action="ls", dir=".")])
     loop_env.ctx.hooks.pre_task(loop_env.ctx, loop_env.t)
     assert "scout_brief" not in loop_env.t and loop_env.t["scout_brief_attempt"] == 2
+
+
+def test_pre_task_scout_tokens_count_toward_the_task_cap(loop_env):
+    loop_env.ctx.cfg["tasks"]["max_task_tokens"] = 5
+    loop_env.t["scout_tokens"] = 50
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "blocked"
+    assert not loop_env.calls and "task token cap" in loop_env.t["history"][-1]["ended"]
+    assert "scout_tokens" not in loop_env.t
+
+
+def test_scout_first_keeps_to_the_task_deadline(loop_env):
+    from proofline import worker
+    _scout_first_env(loop_env)
+    loop_env.ctx.cfg["tasks"]["max_minutes"] = 0  # the task's deadline is now
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "blocked"
+    assert not loop_env.calls and "_deadline" not in loop_env.t
+    assert "task time budget used up" in loop_env.t["notes"][-1]
+
+
+def test_wander_guard_offers_a_scout_only_when_one_is_left(loop_env):
+    from proofline.hooks import wander_guard
+    from proofline.agent_tools import Action, Observation
+    st = {"max_steps": 10, "step": 6, "changed": [], "scouts": 0, "scouts_max": 0}
+    o = wander_guard(loop_env.ctx, loop_env.t, Action("ls", {}), Observation("x"), st)
+    assert "stop exploring" in o.text and "scout" not in o.text
+    st = {"max_steps": 10, "step": 6, "changed": [], "scouts": 1, "scouts_max": 3}
+    assert "ask a scout" in wander_guard(loop_env.ctx, loop_env.t, Action("ls", {}), Observation("x"), st).text
+    st = {"max_steps": 10, "step": 6, "changed": [], "scouts": 3, "scouts_max": 3}
+    assert "scout" not in wander_guard(loop_env.ctx, loop_env.t, Action("ls", {}), Observation("x"), st).text
+
+
+def test_wander_guard_without_scouts_in_the_loop(loop_env):
+    loop_env.ctx.cfg["tasks"].update(max_steps=10, scouts_per_attempt=0)
+    loop_env.script([act(action="ls", dir=".")] * 6 + happy())
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    nudge = [o for o in loop_env.observations() if "stop exploring" in o]
+    assert len(nudge) == 1 and "scout" not in nudge[0]
+
+
+def test_two_loop_rungs_of_one_attempt_share_the_scout_cap(loop_env):
+    loop_env.ctx.cfg["tasks"]["scouts_per_attempt"] = 1
+    loop_env.t["attempt_no"] = 1
+    loop_env.script([scout(), answer(), act(action="stuck", reason="x")])
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future(), final=False, ladder=True)
+    assert loop_env.t["scouts_used"] == {"attempt": 1, "count": 1}
+    loop_env.script([scout("again?"), act(action="stuck", reason="x")])
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future(), final=False, ladder=True)
+    assert "no scouts left" in loop_env.observations()[0]
+    loop_env.t["attempt_no"] = 2  # a new attempt gets a fresh cap
+    loop_env.script([scout(), answer(), act(action="stuck", reason="x")])
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future(), final=False, ladder=True)
+    assert loop_env.t["scouts_used"] == {"attempt": 2, "count": 1}
+
+
+def test_pinned_scout_message_holds_only_the_answer(loop_env):
+    from proofline.agent_tools import Observation
+    loop_env.ctx.hooks.add("post_action", lambda c, t, a, obs, st: Observation(obs.text + "\n[HOOK HINT]", obs.ok, obs.header))
+    (loop_env.repo / "big.txt").write_text("\n".join(f"line {i} " + "x" * 70 for i in range(200)))
+    loop_env.ctx.cfg["tasks"].update({"context_tokens": 2000, "max_steps": 30})
+    reads = [act(action="read", path="big.txt", start=1, end=200)] * 20
+    loop_env.script([scout(), answer("PINNED calc.py:1")] + reads + [act(action="stuck", reason="x")])
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    msgs = loop_env.transcript()["messages"]
+    i = next(k for k, m in enumerate(msgs) if m["role"] == "user" and m["content"].startswith("[scout answer]"))
+    assert msgs[i]["content"] == "[scout answer]\nPINNED calc.py:1" and msgs[i].get("pin") is True
+    assert msgs[i + 1]["role"] == "user" and "[HOOK HINT]" in msgs[i + 1]["content"] and not msgs[i + 1].get("pin")
+    last = loop_env.calls[-1]["messages"]
+    assert any(m["content"] == "[scout answer]\nPINNED calc.py:1" for m in last)
+    hint = [m["content"] for m in last if m["content"].startswith("[HOOK HINT]")]
+    assert hint and hint[0].endswith(STUB)  # the hint was cleared with the old results
