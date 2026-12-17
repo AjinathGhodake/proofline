@@ -12,6 +12,7 @@ from pathlib import Path
 
 from . import gates
 from .agent_context import project_docs
+from .analysis import analyse, analysis_md
 from .config import hard_stop_ts
 from .cr import CRWatcher, sha_short
 from .evidence import Evidence
@@ -277,7 +278,7 @@ def phase_baseline(ctx: Ctx, watcher):
         st["type_baseline"] = {k: len(v) for k, v in types.items()}
         ctx.ev.emit("baseline.types", errors=sum(len(v) for v in types.values()), cmd=tc["typecheck"])
     index_build(ctx)
-    st["phase"] = "spec"
+    st["phase"] = "analysis"
     ctx.save()
 
 
@@ -308,7 +309,24 @@ def index_update(ctx: Ctx, t: dict):
 
 def _overview(ctx: Ctx) -> str:
     files = ctx.files()
-    return f"PROJECT DOCS:\n{project_docs(ctx)}\n\nFILES:\n" + repo_map(ctx.root, files, is_test_path, 5000, index=ctx.index)
+    out = f"PROJECT DOCS:\n{project_docs(ctx)}\n\nFILES:\n" + repo_map(ctx.root, files, is_test_path, 5000, index=ctx.index)
+    if ctx.state.get("analysis"):
+        out += "\n\nANALYSIS OF THE EXISTING SYSTEM:\n" + analysis_md(ctx.state["analysis"])
+    return out
+
+
+def phase_analysis(ctx: Ctx, watcher):
+    st = ctx.state
+    if not st.get("analysis"):  # a resumed run that already has it never asks again
+        ctx.ev.emit("phase.analysis")
+        ctx.beat("analysis")
+        brief = (ctx.run_dir / "spec" / "brief.md").read_text(encoding="utf-8")
+        st["analysis"] = analyse(ctx, brief, _overview(ctx))
+        (ctx.run_dir / "spec" / "analysis.md").write_text(analysis_md(st["analysis"]), encoding="utf-8")
+        a = st["analysis"]
+        ctx.ev.emit("analysis.done", areas=len(a["areas"]), risks=len(a["risks"]), questions=len(a["questions"]))
+    st["phase"] = "spec"
+    ctx.save()
 
 
 def phase_spec(ctx: Ctx, watcher):
@@ -957,7 +975,7 @@ def phase_report(ctx: Ctx, watcher=None):
           f"{ctx.root / 'factory-logs' / 'RUN_REPORT.html'}", flush=True)
 
 
-PHASES = {"baseline": phase_baseline, "spec": phase_spec, "plan": phase_plan, "tasks": phase_tasks,
+PHASES = {"baseline": phase_baseline, "analysis": phase_analysis, "spec": phase_spec, "plan": phase_plan, "tasks": phase_tasks,
           "final": phase_final, "report": phase_report}
 
 
@@ -998,7 +1016,7 @@ def run(cfg: dict) -> int:
     watcher.start()
     try:
         while st["phase"] != "done":
-            if st["phase"] in ("baseline", "spec", "plan") and time.time() >= ctx.final_gate_at():
+            if st["phase"] in ("baseline", "analysis", "spec", "plan") and time.time() >= ctx.final_gate_at():
                 ctx.ev.emit("run.out_of_time", phase=st["phase"])
                 st["phase"] = "final" if st.get("baseline") else "report"
             PHASES[st["phase"]](ctx, watcher)

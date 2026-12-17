@@ -16,7 +16,7 @@ from pathlib import Path
 from .util import read_json
 
 STAGES = ["baseline", "spec", "plan", "build", "final-gate", "report"]
-PHASE_TO_STAGE = {"baseline": "baseline", "spec": "spec", "plan": "plan", "tasks": "build",
+PHASE_TO_STAGE = {"baseline": "baseline", "analysis": "spec", "spec": "spec", "plan": "plan", "tasks": "build",
                   "final": "final-gate", "report": "report", "done": "report"}
 DONE_STATES = ("passed", "already-satisfied")
 HUMAN_KINDS = ("human.intervention", "human.answer")
@@ -101,7 +101,7 @@ def _now_line(st: dict, events: list[dict]) -> str:
     if running:
         t = running[0]
         return f"{t['id']} attempt {t.get('attempts', 1)}: {t.get('title', '')}"[:200]
-    labels = {"phase.baseline": "Installing and running the existing tests", "phase.spec": "Reading the problem statement",
+    labels = {"phase.baseline": "Installing and running the existing tests", "phase.analysis": "Studying the existing system", "phase.spec": "Reading the problem statement",
               "phase.plan": "Splitting the requirements into tasks", "cr.noticed": "A new story arrived: re-planning",
               "cr.applied": "New story planned", "cr.waiting": "All tasks done; watching for new stories",
               "phase.final": "Final gate: full test suite on main", "human.question": "Asked a human to confirm its assumptions",

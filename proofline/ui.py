@@ -40,7 +40,7 @@ def worker_for_tag(tag: str) -> str:
         return "test_writer"
     if "-edit" in t or "repair" in t:
         return "coder"
-    if t.startswith("spec") or "requirement" in t:
+    if t.startswith(("spec", "analysis")) or "requirement" in t:
         return "spec"
     if t.startswith("plan"):
         return "planner"
@@ -308,7 +308,7 @@ class Snapshotter:
         if live_worker:
             status[live_worker] = "working"
             doing[live_worker] = f"{live['tag']} · {live['model'].split('/', 1)[-1]} · {live['est_tokens']} tok so far"
-        if phase == "spec":
+        if phase in ("analysis", "spec"):
             status["spec"], doing["spec"] = "working", doing["spec"] or "reading the problem statement"
         if phase == "plan":
             status["planner"], doing["planner"] = "working", doing["planner"] or "splitting requirements into tasks"
