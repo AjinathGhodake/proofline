@@ -210,3 +210,36 @@ Aj: "create .md file of spec and planner if it increase the accuracy". Claude's 
 ### Task 6 (controller), extended
 
 Run the Haiku-only benchmark once on the finished branch. Compare tasks passed, cost per passed task and `interfaces.missing` counts against "Ladder weak b" (the run before these features). Report whether accuracy went up. Revert neither feature on a single run's result; report it and let Aj decide.
+
+---
+
+## Addendum 2 (Aj, 2026-12-17): don't build on a blocked task
+
+Evidence: in "Ladder weak b", T01 (the core algorithm, no deps) blocked. T02, T03, T05, T07 and T08 depend on it directly or through each other, and each one then used its full step budget to find that what it needs doesn't exist ("agent stuck: … needs an endpoint that doesn't exist"). The run ended with 1 task passed out of 8. Aj: "fix to the plan". Executed right after Task 5, before Tasks 7–8.
+
+### Task 9: Hold tasks whose dependency is blocked; retry a must foundation once at once
+
+**Files:**
+- Modify: `proofline/orchestrator.py` (where planned tasks get their ids, around `T{n + i:02d}`; the task-picking loop in `phase_tasks`; `requeue_blocked`), `proofline/report.py` (a count of tasks not attempted)
+- Test: `tests/test_dependency_hold.py`
+
+**Interfaces:**
+- Produces:
+  - Task field `dep_ids: list[str]`, filled when ids are assigned (each `deps` position maps to the id of the task at that position in the same planned batch; split and change-request batches map within their own batch). Old tasks without `dep_ids` have none, so they are never held.
+  - Held state: a `pending` task with any `dep_ids` entry whose status is `blocked` or failed (not `passed` or satisfied) is skipped by the picker. The task is not attempted and no LLM call is made. It gets `held_by: [ids]` and one `task.held` event (`task`, `waits_for`). When those deps pass later (for example after an automatic retry), the task becomes eligible again and `held_by` is cleared.
+  - Foundation retry: when a task blocks, has no `blocked_reason`, has `auto_retries == 0` and at least one pending task lists it in `dep_ids`, and its priority is `must` (including promoted to must), it is requeued at once through the existing `requeue_for_retry(t, human=False)`. `auto_retries` goes to 1, and a `task.retry` event is emitted with `why` prefixed `"foundation: "`. It runs before the held tasks.
+  - End of queue: when only held tasks remain and `requeue_blocked` has nothing left to do, each held task becomes `blocked` with note `"not attempted: depends on blocked <ids>"` and `blocked_reason = "dependency blocked"`. `requeue_blocked` already skips tasks that have a `blocked_reason`.
+  - `report.json` gains `"not_attempted": n`, and the Markdown gets a line `Not attempted (dependency blocked): n`.
+
+- [ ] Step 1: failing tests:
+  - `test_dep_ids_assigned_from_positions`: positions [1, 2] in a batch whose ids are T05 and T06 map to `["T05","T06"]`; split and change-request batches map within their own batch.
+  - `test_task_with_blocked_dep_is_held_not_attempted`: with T01 blocked and T02 (dep T01) pending, the picker returns T03 (no deps), never T02; `task.held` is emitted once.
+  - `test_held_task_released_when_dep_passes`.
+  - `test_must_foundation_retried_at_once`: with T01 `must` blocked and T02 depending on it, T01 is requeued before T03 runs, with `auto_retries == 1`.
+  - `test_should_foundation_not_retried_early`: the same with a `should` T01 leaves today's behaviour (retry only when the queue is empty).
+  - `test_cap_blocked_foundation_not_retried`: a `blocked_reason` set means no retry.
+  - `test_end_marks_held_blocked`: the end state has `blocked_reason == "dependency blocked"` and the report counts `not_attempted`.
+  - `test_old_state_without_dep_ids_unchanged`.
+- [ ] Step 2: run them; they fail.
+- [ ] Step 3: implement in the picker. Reuse `requeue_for_retry` and the existing FAILED/blocked status sets; add no new task status.
+- [ ] Step 4: run the tests and the full suite; commit `"Hold tasks whose dependency is blocked; retry a must foundation once at once"`.
