@@ -297,3 +297,13 @@ def test_checks_line_lists_known_broken_unjournaled_files(tmp_path):
     line = checks_line(e.ctx, "tests/test_x.py")
     assert (" Known broken (not in the journal, Drizzle never applies them): drizzle/0001_old.sql; if your task changes the "
             f'database, remove them with "git rm <path>" and run "{sys.executable} gen.py".') in line
+
+
+def test_generator_errors_that_the_agent_can_cause_are_not_environment_problems():
+    from proofline.gates import _generator_problem
+    r = lambda out, code=1: SimpleNamespace(timed_out=False, code=code, out=out)  # noqa: E731
+    for out in ("Error: Cannot find module './tables'", "error: file not found: src/db/schema.ts", "No such file or directory"):
+        p = _generator_problem("gen", r(out))
+        assert "environment problem" not in p and "may be asking about a rename" in p
+    for res in (r("sh: gen: command not found"), r("", 127), r(" ERR_PNPM_NO_SCRIPT  Missing script: db:generate")):
+        assert "environment problem" in _generator_problem("gen", res)

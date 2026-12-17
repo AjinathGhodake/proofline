@@ -484,7 +484,7 @@ def _touches_schema(ctx, m: dict, paths: list[str]) -> bool:
     return False
 
 
-_NOT_RUNNING = re.compile(r"command not found|not found|cannot find module|no such file", re.I)
+_NOT_RUNNING = re.compile(r"command not found|ERR_PNPM_NO_SCRIPT|Missing script", re.I)  # not "cannot find module": that is also a bad import
 _ERROR_LINE = re.compile(r"error|cannot|not found|failed", re.I)
 
 
