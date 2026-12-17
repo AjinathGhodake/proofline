@@ -86,6 +86,44 @@ def regressions(baseline: dict, r: dict, allowed_prefixes=()) -> list[str]:
     return []
 
 
+_FAIL_HEAD = re.compile(r"^(?:\S+ [\w:.-]+: )?\s*(?:FAIL|●)\s")
+_PYTEST_HEAD = re.compile(r"^_{3,} (.+?) _{3,}$")
+_BLOCK_END = re.compile(r"^(?:={3,}|⎯{3,}|_{3,} .+ _{3,})")
+_DETAIL = re.compile(r"^\s*(?:E\s|>\s|❯|at\s|[-+]\s|\S+:\d+: )|Error|[Ee]xpected|[Rr]eceived")
+
+
+def failure_blocks(output: str, names: list[str], cap: int = 3000) -> str:
+    """For each failing test, its header and first assertion / expected-vs-received lines, cut from the run's output
+    (pytest, vitest, jest). "" when no test's block can be found."""
+    lines = re.sub(r"\x1b\[[0-9;]*m", "", output).splitlines()
+    heads = [i for i, l in enumerate(lines) if _PYTEST_HEAD.match(l) or _FAIL_HEAD.match(l)]
+    blocks = []
+    for name in names:
+        short = name.split("::")[-1]
+        for i in heads:
+            h = lines[i]
+            if (short in h if _PYTEST_HEAD.match(h) else name in h or short in h):
+                break
+        else:
+            continue
+        body = []
+        for l in lines[i + 1:]:
+            if _BLOCK_END.match(l) or (_FAIL_HEAD.match(l) and body):
+                break
+            body.append(l)
+        keep = [l for l in body if _DETAIL.search(l)][:10] or [l for l in body if l.strip()][:8]
+        blocks.append("\n".join([f"{name}:"] + [l.rstrip()[:300] for l in keep]))
+    return "\n\n".join(blocks)[:cap]
+
+
+def regression_feedback(reg: list[str], full: dict, lead: str, cap: int = 3000) -> str:
+    """The newly failing tests with their failure detail; the trimmed output when no block can be found."""
+    from .util import trim_output
+    names = "\n".join(reg[:15])
+    detail = failure_blocks(full.get("output", ""), reg[:15], cap)
+    return f"{lead}\n{names}\n" + (detail if detail else trim_output(full.get("output", ""), 2500))
+
+
 def syntax_errors(ctx, paths: list[str]) -> list[str]:
     errs = []
     root = Path(ctx.root)

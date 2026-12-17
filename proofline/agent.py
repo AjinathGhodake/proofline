@@ -77,8 +77,7 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
     if full is not None:
         reg = gates.regressions(ctx.state["baseline"], full, stale + (ctx.stale_test_files(t) if removal else []))
         if reg:
-            return _fail("regression", "your change broke tests that passed before:\n" + "\n".join(reg[:15]) + "\n"
-                         + trim_output(full.get("output", ""), 2500))
+            return _fail("regression", gates.regression_feedback(reg, full, "your change broke tests that passed before:"))
     ok, lint_out = gates.lint(ctx, changed)
     if not ok:
         if ctx.cfg["exec"]["lint_blocking"]:
@@ -156,8 +155,8 @@ def _already_satisfied(ctx, t: dict, base: str, test_file: str) -> tuple[str, Ga
     full = gates.run_tests(ctx) if ctx.full_suite_now() else None
     reg = gates.regressions(ctx.state["baseline"], full, ctx.state.get("stale_tests", [])) if full is not None else []
     if reg:
-        return "", _fail("regression", "the acceptance test is green, but adding it broke tests that passed before:\n"
-                         + "\n".join(reg[:15]) + "\n" + trim_output(full.get("output", ""), 2500))
+        return "", _fail("regression", gates.regression_feedback(
+            reg, full, "the acceptance test is green, but adding it broke tests that passed before:"))
     sha = ctx.git.commit_all(commit_message(t, already=True))
     if not sha:
         return "", _fail("no change", "nothing to commit: write the acceptance test, run it, then call done")

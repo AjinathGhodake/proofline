@@ -175,3 +175,73 @@ def test_existing_test_edits_pass_when_the_task_allows_them(loop_env):
     kept = "from calc import add\n\n\ndef test_add():\n    assert add(1, 2) == 3\n    assert add(0, 0) == 0\n"
     g, _ = _run(loop_env, GOOD + "\n" + file_block("tests/test_calc.py", kept))
     assert g.ok is True, g
+
+
+# ---------------------------------------------------------------- exact gate feedback
+
+BREAKS_ADD = ("calc.py\n<<<<<<< SEARCH\n    return a + b\n=======\n    return a - b\n\n\ndef subtract(a, b):\n"
+              "    return a - b\n>>>>>>> REPLACE\n")
+
+
+def test_regression_feedback_names_tests_and_assertions(loop_env):
+    g, _ = _run(loop_env, file_block("tests/test_sub.py", SUB_TEST) + "\n" + BREAKS_ADD)
+    assert not g.ok and g.reason == "regression"
+    assert "tests/test_calc.py::test_add" in g.feedback
+    assert "assert -1 == 3" in g.feedback or "assert calc.add" in g.feedback or "assert add(1, 2) == 3" in g.feedback
+    assert "passed in" not in g.feedback  # not the summary tail
+    assert len(g.feedback) <= 3000
+
+
+def test_type_error_feedback_lists_new_errors(loop_env):
+    ctx = loop_env.ctx
+    (loop_env.repo / "types.txt").write_text("")
+    ctx.tc["typecheck"] = "cat types.txt"
+    ctx.state["type_baseline"] = {}
+    noisy = ("calc.py\n<<<<<<< SEARCH\n    return a + b\n=======\n    return a + b\n\n\ndef subtract(a, b):\n"
+             "    return a - b\n>>>>>>> REPLACE\n")
+    (loop_env.repo / "types.txt").write_text("")
+    real = ctx.sh
+
+    def sh(cmd, timeout=None, *a, **k):
+        if cmd == "cat types.txt":
+            from types import SimpleNamespace
+            return SimpleNamespace(out="Found 1 error\nnoise line\ncalc.ts(4,9): error TS2322: Type 'string' is not assignable to type 'number'.\n",
+                                   code=2, timed_out=False, duration=0.0)
+        return real(cmd, timeout, *a, **k)
+    ctx.sh = sh
+    g, _ = _run(loop_env, file_block("tests/test_sub.py", SUB_TEST) + "\n" + noisy)
+    assert not g.ok and g.reason == "type errors"
+    assert "calc.ts:4: TS2322: Type 'string' is not assignable to type 'number'." in g.feedback
+    assert "noise line" not in g.feedback and "Found 1 error" not in g.feedback
+
+
+VITEST_OUT = """ RUN  v1
+ ❯ src/a.test.ts (2 tests | 1 failed) 5ms
+   × adds 2ms
+   ✓ other
+
+⎯⎯⎯⎯⎯⎯⎯ Failed Tests 1 ⎯⎯⎯⎯⎯⎯⎯
+
+ FAIL  src/a.test.ts > math > adds
+AssertionError: expected 3 to be 4 // Object.is equality
+
+- Expected
++ Received
+
+- 4
++ 3
+
+ ❯ src/a.test.ts:6:19
+
+⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯⎯
+ Tests  1 failed | 1 passed (2)
+"""
+
+
+def test_failure_blocks_read_vitest_and_fall_back_when_nothing_matches():
+    r = gates.parse_results(VITEST_OUT, 1)
+    out = gates.failure_blocks(VITEST_OUT, r["failing"])
+    assert "expected 3 to be 4" in out and "+ Received" in out and "src/a.test.ts:6:19" in out
+    assert "Tests  1 failed" not in out
+    fb = gates.regression_feedback(["ghost test"], {"output": "plain\ntail\n"}, "broke:")
+    assert fb == "broke:\nghost test\nplain\ntail\n"
