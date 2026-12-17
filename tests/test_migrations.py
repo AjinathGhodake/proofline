@@ -3,6 +3,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from types import SimpleNamespace
 
 from proofline import gates
@@ -254,3 +255,20 @@ def test_resumed_run_without_migrations_key_detects_it(tmp_path):
     ctx = Ctx(cfg)
     assert ctx.tc["test"] == "keep me" and ctx.tc["migrations"][0]["out"] == "drizzle"
     assert Ctx(deep_merge(DEFAULTS, {"run": {"repo": str(repo), "run_dir": str(tmp_path / "fresh")}})).tc == {}
+
+
+def test_pipeline_worker_gates_unjournaled_migrations(loop_env):  # noqa: F811
+    from proofline import worker
+    repo, ctx, t = loop_env.repo, loop_env.ctx, loop_env.t
+    _w(repo / "drizzle/meta/_journal.json", json.dumps({"entries": []}))
+    _git(repo, "add", "-A")
+    _git(repo, "commit", "-qm", "journal")
+    base = ctx.git.head()
+    ctx.tc["migrations"] = [{"dir": "", "config": "", "out": "drizzle", "journal": "drizzle/meta/_journal.json", "cmd": "echo gen"}]
+    ctx.cfg["tasks"]["max_attempts"] = 1
+    t.update(kind="remove", files=["calc.py"], new_files=[])
+    sql = "FILE: drizzle/0001_hand.sql\n```\nALTER TABLE t ADD b int;\n```\n"
+    loop_env.script([sql])
+    assert worker._run(ctx, t, base, [], time.time() + 600) == "blocked"
+    ev = loop_env.events("task.attempt_failed")
+    assert [e["reason"] for e in ev] == ["migrations"] and "git rm drizzle/0001_hand.sql" in ev[0]["detail"][0]

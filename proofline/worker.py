@@ -661,6 +661,11 @@ def _run(ctx, t, base, kws, deadline) -> str:
             feedback = "\nPREVIOUS ATTEMPT FAILED these checks:\n" + "\n".join(problems[:10]) + "\n"
             ctx.ev.emit("task.attempt_failed", task=t["id"], attempt=attempt, reason="gate: syntax/guard", detail=problems[:5])
             continue
+        mig = gates.migration_problems(ctx, base)
+        if mig:
+            feedback = "\nPREVIOUS ATTEMPT FAILED: the database migrations are not right:\n" + "\n".join(mig[:5]) + "\n"
+            ctx.ev.emit("task.attempt_failed", task=t["id"], attempt=attempt, reason="migrations", detail=mig[:5])
+            continue
         if test_files:
             r = gates.run_tests(ctx, test_files)
             test_res = r
