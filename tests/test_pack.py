@@ -154,3 +154,10 @@ def test_names_cannot_push_out_the_requirements(ctx):
               consumes=["c" * 200] * 6)
     p = build(ctx, t, 2000)
     assert "3-1 is 2" in p.text and "USE THESE EXACT NAMES" in p.text
+
+
+def test_scout_brief_reaches_the_pack(ctx):
+    t = _task(scout_brief="calc.py:1 add; put subtract below it")
+    p = build(ctx, t, 4000)
+    assert "WHAT A SCOUT FOUND" in p.text and "put subtract below it" in p.text
+    assert "WHAT A SCOUT FOUND" not in build(ctx, _task(), 4000).text

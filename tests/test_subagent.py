@@ -173,3 +173,21 @@ def test_scout_first_budget_stop_blocks_the_task_not_the_run(loop_env):
     loop_env.ctx.llm.chat = boom
     assert worker.run_task(loop_env.ctx, loop_env.t) == "blocked"
     assert not loop_env.events("hook.error")
+
+
+def test_scout_first_brief_is_capped(loop_env):
+    from proofline import worker
+    from proofline.hooks import BRIEF_MAX
+    _scout_first_env(loop_env)
+    loop_env.script([answer("x" * 4000)] + happy())
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
+    assert len(loop_env.t["scout_brief"]) == BRIEF_MAX
+
+
+def test_scout_first_new_attempt_drops_a_stale_brief(loop_env):
+    _scout_first_env(loop_env)
+    loop_env.ctx.cfg["tasks"]["scout_steps"] = 1
+    loop_env.t.update(attempt_no=2, scout_brief="old brief", scout_brief_attempt=1)
+    loop_env.script([act(action="ls", dir=".")])
+    loop_env.ctx.hooks.pre_task(loop_env.ctx, loop_env.t)
+    assert "scout_brief" not in loop_env.t and loop_env.t["scout_brief_attempt"] == 2

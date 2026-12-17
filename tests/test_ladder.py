@@ -299,3 +299,12 @@ def test_the_default_worker_counts_review_rounds_per_run_agent_call(loop_env):
     loop_env.ctx.llm.chat = chat
     assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far()) == "passed"
     assert [e["round"] for e in loop_env.events("review.done")] == [1]
+
+
+def test_scout_brief_reaches_every_rung_through_the_pack(loop_env):
+    from proofline.agent_context import opening_from_pack
+    loop_env.t["scout_brief"] = "calc.py:1 add; put subtract below it"
+    p = pack_mod.build(loop_env.ctx, loop_env.t, 12000)
+    assert "WHAT A SCOUT FOUND" in p.text  # the one-shot and repair rungs send the pack
+    text = opening_from_pack(loop_env.ctx, loop_env.t, "tests/test_sub.py", p)
+    assert text.count("WHAT A SCOUT FOUND") == 1  # through the pack, not a second time in the instructions

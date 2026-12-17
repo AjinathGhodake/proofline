@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import NamedTuple
 
 from . import memory, notes
-from .agent_context import _read, design_text, exact_names, nearest_test, project_docs
+from .agent_context import _read, design_text, exact_names, nearest_test, project_docs, scout_text
 from .repo import file_context, keywords
 from .toolchain import is_test_path
 
@@ -92,7 +92,7 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
             extra += "\nEARLIER ATTEMPTS AT THIS TASK (do not repeat what failed):\n" + "\n".join(keep) + "\n"
     if t.get("retry_context"):
         extra += "\nRETRY: " + _cap(str(t["retry_context"]), budget_tokens) + "\n"
-    task_part = head + _cap(extra, budget_tokens)  # another quarter
+    task_part = head + scout_text(t) + _cap(extra, budget_tokens)  # another quarter; the scout brief is capped at the source
 
     # target files: whole while they fit, else the ranges around the task's keywords
     files_txt, shown = "\nTARGET FILES:\n", []
