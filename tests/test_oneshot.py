@@ -300,3 +300,12 @@ def test_failure_blocks_match_a_bare_pytest_name_exactly():
     out = _py(("test_add_more", "t.py", "assert 3 == 9"), ("test_add", "t.py", "assert 1 == 2"))
     got = gates.failure_blocks(out, ["test_add"])
     assert "assert 1 == 2" in got and "assert 3 == 9" not in got
+
+
+def test_failure_blocks_do_not_count_the_expected_received_header_against_the_diff_cap():
+    out = ("FAIL src/a.test.ts > plan > sizes\nAssertionError: expected [ 1, 2 ] to deeply equal [ 1, 3 ]\n\n"
+           "- Expected\n+ Received\n\n  [\n    1,\n-   3,\n+   2,\n-   4,\n+   5,\n  ]\n\n ❯ src/a.test.ts:6:19\n"
+           "⎯⎯⎯⎯⎯⎯⎯⎯\n")
+    got = gates.failure_blocks(out, ["src/a.test.ts > plan > sizes"])
+    assert "- Expected" in got and "+ Received" in got
+    assert all(x in got for x in ("-   3,", "+   2,", "-   4,", "+   5,")) and "src/a.test.ts:6:19" in got

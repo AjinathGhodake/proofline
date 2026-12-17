@@ -90,7 +90,8 @@ _FAIL_HEAD = re.compile(r"^(?:\S+ [\w:.-]+: )?\s*(?:FAIL|●)\s+(.*?)\s*$")
 _PYTEST_HEAD = re.compile(r"^_{3,} (.+?) _{3,}$")
 _BLOCK_END = re.compile(r"^(?:={3,}|⎯{3,}|_{3,} .+ _{3,})")
 _DETAIL = re.compile(r"^\s*(?:E\s|>\s|❯|at\s|[-+]\s|\d+\||\|\s*\^|\^|\S+:\d+: )|Error|[Ee]xpected|[Rr]eceived")
-_DIFF = re.compile(r"^\s*[-+]\s")
+_DIFF_HEAD = re.compile(r"^\s*[-+] (?:Expected|Received)")
+_DIFF = re.compile(r"^\s*[-+]\s(?!(?:Expected|Received)\b)")  # the "- Expected / + Received" header is not diff
 _LOCATION = re.compile(r"^\s*(?:❯|\S+:\d+: )")
 
 
@@ -144,10 +145,11 @@ def failure_blocks(output: str, names: list[str], cap: int = 3000) -> str:
                 diff += bool(_DIFF.match(l))
                 if not _DIFF.match(l) or diff <= 4:  # a long diff must not crowd out the source excerpt
                     keep.append(l)
-        keep = keep[:10] or [l for l in body if l.strip()][:8]
+        hdr = sum(bool(_DIFF_HEAD.match(l)) for l in keep[:12])  # nor against the line cap
+        keep = keep[:10 + hdr] or [l for l in body if l.strip()][:8]
         loc = next((l for l in body if _LOCATION.match(l)), None)
         if loc and loc not in keep:
-            keep = keep[:9] + [loc]
+            keep = keep[:9 + hdr] + [loc]
         blocks.append("\n".join([f"{name}:"] + [l.rstrip()[:300] for l in keep]))
     out = ""
     for b in blocks:
