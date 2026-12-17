@@ -110,7 +110,7 @@ def review(ctx, t: dict, base: str, test_file: str, summary: str = "") -> list[s
     reqs = "\n".join(f"{r['id']}: {r['text']}\n" + "\n".join(f"  - {a}" for a in r.get("acceptance", [])) for r in _reqs_for(ctx, t))
     later = "; ".join(x["title"] for x in ctx.state.get("tasks", []) if x.get("status") == "pending") or "(none)"
     user = prompt("review", task=t.get("title", ""), steps=t.get("steps", ""), requirements=reqs, later=later,
-                  run_tests=run_tests_note(t, summary), docs=project_docs(ctx), diff=ctx.git.diff(base, unified=3)[:24000],
+                  run_tests=run_tests_note(t, summary), docs=project_docs(ctx), diff=gates.review_diff(ctx, ctx.git.diff(base, unified=3))[:24000],
                   sources="\n".join(f"### {p}\n```\n{_read(ctx, p, 9000)}\n```" for p in near))
 
     def valid(obj):

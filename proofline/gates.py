@@ -236,16 +236,21 @@ def anticheat(ctx, base: str, protected: dict[str, str] | None = None, allow_tes
     diff = git.diff(base, unified=0)
     added = removed = 0
     cur_file = None
+    cur_path = None
+    outs = _migration_outs(ctx)
     removed_asserts: dict[str, int] = {}
     added_asserts: dict[str, int] = {}
     for line in diff.splitlines():
+        if line.startswith("diff --git "):
+            cur_path = line.rsplit(" b/", 1)[-1]
+            continue
         if line.startswith("+++ "):
             cur_file = line[6:] if line.startswith("+++ b/") else None
             continue
         if line.startswith("--- "):
             continue
         if line.startswith("+"):
-            added += 1
+            added += not _in_outs(cur_path, outs)  # a generated snapshot is not the agent's change to size
             if cur_file and (SKIP_ADDED.match(line) or (cur_file.endswith(JS_EXT) and SKIP_ADDED_JS.match(line))):
                 problems.append(f"{cur_file}: adds a skip/only marker: {line[1:].strip()[:80]}")
             if SECRET.search(line):
@@ -253,7 +258,7 @@ def anticheat(ctx, base: str, protected: dict[str, str] | None = None, allow_tes
             if cur_file and is_test_path(cur_file) and ASSERTS.search(line):
                 added_asserts[cur_file] = added_asserts.get(cur_file, 0) + 1
         elif line.startswith("-"):
-            removed += 1
+            removed += not _in_outs(cur_path, outs)
             if cur_file and is_test_path(cur_file) and ASSERTS.search(line):
                 removed_asserts[cur_file] = removed_asserts.get(cur_file, 0) + 1
     for f, n in removed_asserts.items():
@@ -270,6 +275,25 @@ CODE_EXT = JS_EXT + (".vue", ".svelte", ".py", ".java", ".kt", ".go", ".rb", ".c
 EMPTY_HANDLER = re.compile(r"\bon[A-Z]\w*=\{\s*(?:async\s*)?\([^()]*\)\s*=>\s*(?:\{\s*\}|undefined|null|void 0)\s*\}")
 NOT_DONE = re.compile(r"\bnot (?:yet )?implemented\b|\bcoming soon\b", re.I)
 REMOVAL_ASKED = re.compile(r"\b(remove|delete|drop|strip|get rid of)\b", re.I)
+
+
+def _migration_outs(ctx) -> list[str]:
+    return [o for m in ctx.tc.get("migrations") or [] if (o := str(m.get("out") or "").strip("/"))]
+
+
+def _in_outs(path: str | None, outs: list[str]) -> bool:
+    return bool(path) and any(path.startswith(o + "/") for o in outs)
+
+
+def review_diff(ctx, diff: str) -> str:
+    """The diff the review model reads, without each setup's generated <out>/meta/*.json (snapshots: thousands of lines)."""
+    outs = [o + "/meta/" for o in _migration_outs(ctx)]
+    if not outs:
+        return diff
+    def meta(part: str) -> bool:
+        path = part.split("\n", 1)[0].rsplit(" b/", 1)[-1]
+        return part.startswith("diff --git ") and path.endswith(".json") and any(path.startswith(o) for o in outs)
+    return "".join(part for part in re.split(r"(?m)^(?=diff --git )", diff) if not meta(part))
 
 
 def hollow(ctx, t: dict, base: str) -> list[str]:

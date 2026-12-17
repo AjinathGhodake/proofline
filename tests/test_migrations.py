@@ -224,3 +224,21 @@ def test_non_list_journal_entries_count_as_none(tmp_path):
     _w(e.repo / "drizzle/meta/_journal.json", json.dumps({"entries": {"tag": "0000_init"}}))
     probs = gates.migration_problems(e.ctx, e.base)
     assert len(probs) == 1 and "0000_init.sql is not listed" in probs[0]
+
+
+def test_generated_snapshot_does_not_count_toward_the_diff_cap(tmp_path):
+    e = _setup(tmp_path)
+    _w(e.repo / "drizzle/meta/0001_snapshot.json", "{\n" + '  "a": 1,\n' * 900 + "}\n")
+    _w(e.repo / "drizzle/0001_gen.sql", "ALTER TABLE t ADD c int;")
+    assert not any("diff too large" in p for p in gates.anticheat(e.ctx, e.base))
+    _w(e.repo / "src/big.ts", "export const x = 1;\n" * 900)
+    assert any("diff too large" in p for p in gates.anticheat(e.ctx, e.base))
+
+
+def test_review_diff_drops_snapshot_json_only(tmp_path):
+    e = _setup(tmp_path)
+    _w(e.repo / "drizzle/meta/0001_snapshot.json", "{}\n")
+    _w(e.repo / "drizzle/0001_gen.sql", "ALTER TABLE t ADD c int;")
+    _w(e.repo / "src/other.ts", "export const o = 2;\n")
+    d = gates.review_diff(e.ctx, e.ctx.git.diff(e.base, unified=3))
+    assert "0001_gen.sql" in d and "src/other.ts" in d and "snapshot.json" not in d
