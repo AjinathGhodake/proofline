@@ -52,3 +52,34 @@ def test_migrate_gen_override_and_off(tmp_path):
     m = detect(bare, {"migrate_gen": "make gen"})["migrations"]
     assert [(x["dir"], x["out"], x["cmd"]) for x in m] == [("", "drizzle", "make gen")]
     assert detect(bare, {})["migrations"] == []
+
+
+def test_out_regex_needs_word_boundary_and_stays_inside(tmp_path):
+    for body, want in (('timeout: "30", out: "./gen"', "gen"), ('layout: "x"', "drizzle"),
+                       ('out: "/abs/mig"', "drizzle"), ('out: "../../x"', "drizzle")):
+        r = tmp_path / want.replace("/", "_") / str(abs(hash(body)))
+        _w(r / "package.json", json.dumps({"devDependencies": {"drizzle-kit": "1"}}))
+        _w(r / "drizzle.config.ts", f"export default {{ {body} }}")
+        assert detect(r, {})["migrations"][0]["out"] == want
+
+
+def test_npm_workspace_and_js_config_use_plain_commands(tmp_path):
+    _w(tmp_path / "package.json", json.dumps({"workspaces": ["apps/*"]}))
+    kit = {"devDependencies": {"drizzle-kit": "1"}}
+    _w(tmp_path / "apps/a/package.json", json.dumps({**kit, "scripts": {"gen": "drizzle-kit generate"}}))
+    _w(tmp_path / "apps/a/drizzle.config.js", "module.exports = { out: './m' }")
+    _w(tmp_path / "apps/b/package.json", json.dumps(kit))
+    _w(tmp_path / "apps/b/drizzle.config.ts", "export default {}")
+    m = detect(tmp_path, {})["migrations"]
+    assert [(x["dir"], x["config"], x["cmd"]) for x in m] == [
+        ("apps/a", "apps/a/drizzle.config.js", "npm --prefix apps/a run gen"),
+        ("apps/b", "apps/b/drizzle.config.ts", "npm --prefix apps/b exec -- drizzle-kit generate")]
+    root = tmp_path / "r"
+    _w(root / "package.json", json.dumps(kit))
+    _w(root / "drizzle.config.ts", "export default {}")
+    _pnpm = tmp_path / "p"
+    _pnpm_repo(_pnpm)
+    _w(_pnpm / "apps/api/package.json", json.dumps(kit))
+    cmds = [x["cmd"] for r in (tmp_path, root, _pnpm) for x in detect(r, {})["migrations"]]
+    assert "pnpm --filter ./apps/api exec drizzle-kit generate" in cmds
+    assert not any(c in cmd for cmd in cmds for c in ";&|<>$")

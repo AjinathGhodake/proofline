@@ -137,15 +137,20 @@ def _drizzle_setups(root: Path, pkgs: list[str], pnpm: bool) -> list[dict]:
             pkg = {}
         if not cfg or "drizzle-kit" not in {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}:
             continue
-        m = re.search(r"out\s*:\s*[\"']([^\"']+)[\"']", _read(base, cfg))
-        o = posixpath.normpath(posixpath.join(d, m.group(1) if m else "drizzle"))
+        m = re.search(r"\bout\s*:\s*[\"']([^\"']+)[\"']", _read(base, cfg))
+        rel = posixpath.normpath(m.group(1)) if m else "drizzle"
+        if rel.startswith(("/", "..")) or rel == ".":  # absolute or escaping the package: use the default
+            rel = "drizzle"
+        o = posixpath.normpath(posixpath.join(d, rel))
         name = next((k for k, v in (pkg.get("scripts") or {}).items() if "drizzle-kit generate" in str(v)), None)
         if name and pnpm:
             cmd = f"pnpm --filter ./{d} run {name}" if d else f"pnpm run {name}"
         elif name:
             cmd = f"npm --prefix {d} run {name}" if d else f"npm run {name}"
         else:
-            cmd = f"cd {d} && npx drizzle-kit generate" if d else "npx drizzle-kit generate"
+            # one plain command: the agent's run action refuses shell operators such as `cd x &&`
+            cmd = ("npx drizzle-kit generate" if not d else f"pnpm --filter ./{d} exec drizzle-kit generate" if pnpm
+                   else f"npm --prefix {d} exec -- drizzle-kit generate")
         out.append({"dir": d, "config": posixpath.join(d, cfg), "out": o, "journal": posixpath.join(o, "meta/_journal.json"), "cmd": cmd})
     return out
 
