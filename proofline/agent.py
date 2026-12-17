@@ -260,7 +260,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
             o = Observation(f"[scout refused]\nno scouts left: this attempt used all {scouts_max}; read the code yourself", ok=False)
         else:
             st["scouts"] += 1
-            o, tokens = run_scout(ctx, t, tb, question, f"{tid}-a{attempt_no}-scout{st['scouts']}")
+            o, tokens = run_scout(ctx, t, tb, question, f"{tid}-a{attempt_no}-scout{st['scouts']}", deadline)
             st["prompt_tokens"] += tokens
         return H.post_action(ctx, t, b, o, st), blocked is None and o.ok  # only an answer is ok
     invalid = 0
