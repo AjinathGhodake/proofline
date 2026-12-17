@@ -133,3 +133,21 @@ def test_phase_report_survives_a_promote_exception(tmp_path, monkeypatch):
                              "commit_all": lambda self, *a, **k: None, "head": lambda self: "abc"})()
     orchestrator.phase_report(ctx)
     assert "memory.error" in events and ctx.state["phase"] == "done"
+
+
+def test_phase_report_promotes_once_per_run(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from proofline import orchestrator
+    calls = []
+    monkeypatch.setattr(orchestrator.memory, "promote", lambda cfg, rd: calls.append(rd) or 1)
+    monkeypatch.setattr(orchestrator, "write_pack", lambda ctx, final: {"verdict": "ok", "tasks_done": 0, "tasks_total": 0})
+    monkeypatch.setattr(orchestrator, "write_handover", lambda *a: None)
+    monkeypatch.setattr(orchestrator.floor, "send_done", lambda *a: 0)
+    ctx = NS(state={"tasks": [], "crs": []}, cfg={"run": {"push": False}}, run_dir=tmp_path,
+             ev=NS(emit=lambda name, **kw: None), root=tmp_path, save=lambda: None)
+    ctx.git = type("G", (), {"__call__": lambda self, *a, **k: None, "clear_lock": lambda self: None,
+                             "commit_all": lambda self, *a, **k: None, "head": lambda self: "abc"})()
+    orchestrator.phase_report(ctx)
+    orchestrator.phase_report(ctx)
+    assert len(calls) == 1 and ctx.state["memory_promoted"] is True

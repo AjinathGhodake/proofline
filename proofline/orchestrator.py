@@ -1136,7 +1136,9 @@ def phase_report(ctx: Ctx, watcher=None):
     st = ctx.state
     st["finished_at"] = time.time()
     try:
-        ctx.ev.emit("memory.promoted", count=memory.promote(ctx.cfg, ctx.run_dir))
+        if not st.get("memory_promoted"):  # a report phase run again (resume, re-report) must not count the notes twice
+            ctx.ev.emit("memory.promoted", count=memory.promote(ctx.cfg, ctx.run_dir))
+            st["memory_promoted"] = True
     except Exception as e:  # repo memory never costs the report
         ctx.ev.emit("memory.error", error=str(e)[:200])
     done = sum(1 for t in st["tasks"] if t["status"] in DONE_STATES)
