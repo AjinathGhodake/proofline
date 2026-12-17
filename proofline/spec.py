@@ -1,11 +1,12 @@
 """Requirements (stable IDs), change-request diffs and task planning. LLM output is always schema-checked."""
 from __future__ import annotations
 
+import math
 import re
 from pathlib import Path
 from string import Template
 
-from .llm import LLMError
+from .llm import BudgetExceeded, DeadlineHit, LLMError
 from .protocol import ParseError, extract_json
 
 PROMPTS = Path(__file__).parent / "prompts"
@@ -173,11 +174,53 @@ def bullets_fallback(brief: str) -> dict:
 
 
 def make_requirements(ctx, brief: str, overview: str) -> dict:
+    pct = round(float((ctx.cfg.get("spec") or {}).get("must_share", 0.4)) * 100)
     try:
-        return ask_json(ctx, "plan", prompt("spec", brief=brief, overview=overview), validate_reqs, "spec")
+        return ask_json(ctx, "plan", prompt("spec", brief=brief, overview=overview, must_share_pct=pct),
+                        validate_reqs, "spec")
     except Invalid as e:
         ctx.ev.emit("spec.fallback", reason=str(e)[:300])
         return bullets_fallback(brief)
+
+
+def enforce_must_budget(ctx, reqs: list[dict], share: float, brief: str = "") -> list[dict]:
+    """A weak model marks nearly everything "must", which makes priority meaningless. Over the budget, one cheap
+    ranking call keeps the top ones; the rest become "should". Mutates and returns reqs."""
+    if share <= 0:
+        return reqs
+    musts = [r for r in reqs if norm_priority(r.get("priority")) == "must"]
+    keep_n = max(1, math.floor(share * len(reqs)))
+    if len(musts) <= keep_n:
+        return reqs
+    ids = [r["id"] for r in musts]
+
+    def validate(obj):
+        order = obj.get("order") if isinstance(obj, dict) else None
+        if not isinstance(order, list):
+            raise Invalid('reply needs {"order": [...]}')
+        return [str(i).strip().upper() for i in order]
+
+    listing = "\n".join(f"{r['id']}: {r['text']} \u2014 {r.get('why', '')}" for r in musts)
+    fallback = False
+    try:
+        order = ask_json(ctx, "plan", prompt("rank_must", brief=brief[:1500], musts=listing), validate,
+                         "rank_must", tries=1)
+    except (BudgetExceeded, DeadlineHit):
+        raise
+    except (Invalid, LLMError) as e:
+        ctx.ev.emit("spec.rank_must_failed", error=str(e)[:300])
+        order, fallback = ids, True
+    ranked = [i for i in dict.fromkeys(order) if i in ids]
+    ranked += [i for i in ids if i not in ranked]
+    keep = set(ranked[:keep_n])
+    demoted = []
+    for r in musts:
+        if r["id"] not in keep:
+            r["priority"] = "should"
+            r["why"] = ("(was must; over the must budget) " + r.get("why", ""))[:200]
+            demoted.append(r["id"])
+    ctx.ev.emit("spec.must_budget", before=len(musts), after=len(keep), demoted=demoted, fallback=fallback)
+    return reqs
 
 
 def render_reqs(reqs: list[dict]) -> str:

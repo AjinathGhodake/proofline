@@ -23,7 +23,7 @@ from .index import Index, build as build_index
 from .repo import Git, list_files, repo_map
 from . import browser, floor, messages
 from .report import write_handover, write_pack
-from .spec import (QUESTION_PREFIX, apply_priority_answer, diff_requirements, make_requirements, norm_priority, plan_md,
+from .spec import (QUESTION_PREFIX, apply_priority_answer, diff_requirements, enforce_must_budget, make_requirements, norm_priority, plan_md,
                    plan_tasks, priority_clauses, render_reqs, requirements_md, split_questions,
                    without_priority_clauses)
 from .toolchain import detect, is_test_path, wrap
@@ -359,6 +359,8 @@ def phase_spec(ctx: Ctx, watcher):
     if not (st.get("asked") and st.get("requirements")):  # a restart during the wait keeps what the person was shown
         brief = (ctx.run_dir / "spec" / "brief.md").read_text(encoding="utf-8")
         res = make_requirements(ctx, brief, _overview(ctx))
+        res["requirements"] = enforce_must_budget(ctx, res["requirements"],
+                                                  float((ctx.cfg.get("spec") or {}).get("must_share", 0.4)), brief=brief)
         st["requirements"] = res["requirements"]
         st["assumptions"] = res.get("assumptions", []) + [f"{QUESTION_PREFIX}{q}" for q in (st.get("analysis") or {}).get("questions", [])]
         st["req_history"] = [{"version": 1, "at": time.time(), "requirements": res["requirements"]}]
