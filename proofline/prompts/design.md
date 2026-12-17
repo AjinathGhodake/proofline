@@ -6,8 +6,11 @@ $requirements
 ANALYSIS OF THE EXISTING SYSTEM:
 $analysis
 
+FILES AND SYMBOLS IN THE REPO:
+$overview
+
 Rules:
-- Reuse names that already exist in the repo (the analysis shows them) exactly as written. Invent a name only for something new.
+- Reuse names that already exist in the repo (the analysis and the file list show them) exactly as written. Invent a name only for something new.
 - "decisions": the choices tasks must share (where code lives, how data flows, what is out). At most 10.
 - "data": the records or payloads that cross task boundaries, with their fields. At most 10.
 - "interfaces": every function, endpoint, component, type or table that one task builds and another uses, with its exact signature and the file it lives in. "kind" is one of function, endpoint, component, type, table. At most 25.

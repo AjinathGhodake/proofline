@@ -141,6 +141,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
     from .repo import repo_map
     from .worker import _reqs_for, agent_rules, component_docs
 
+    design = design_text(ctx)
     files = list(t.get("files") or []) + list(t.get("new_files") or [])
     new = [f for f in t.get("new_files") or [] if not (Path(ctx.root) / f).exists()]
     look = [f for f in files if f not in new]
@@ -169,7 +170,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                   new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                              if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
-                  helpers=help_txt, docs=(design_text(ctx) + "\n" if design_text(ctx) else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
+                  helpers=help_txt, docs=(f"{design}\n" if design else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
                   guidance=guidance, history=history, note_action="", checks=checks_line(ctx, test_file))
 
 

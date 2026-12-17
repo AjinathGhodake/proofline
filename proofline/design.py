@@ -6,7 +6,7 @@ from .spec import Invalid, ask_json, prompt, render_reqs
 
 CAPS = {"decisions": 10, "data": 10, "interfaces": 25, "conventions": 8}
 KINDS = ("function", "endpoint", "component", "type", "table")
-STR_MAX, MD_MAX = 300, 6000
+STR_MAX, MD_MAX, OVERVIEW_MAX = 300, 6000, 4000
 
 
 def _s(v, n=STR_MAX) -> str:
@@ -37,10 +37,11 @@ def validate_design(obj) -> dict:
     return d
 
 
-def make_design(ctx, reqs: list[dict], analysis_text: str) -> dict:
+def make_design(ctx, reqs: list[dict], analysis_text: str, overview: str = "") -> dict:
     try:
-        d = ask_json(ctx, "plan", prompt("design", requirements=render_reqs(reqs), analysis=analysis_text or "(none)"),
-                     validate_design, "design")
+        d = ask_json(ctx, "plan", prompt("design", requirements=render_reqs(reqs), analysis=analysis_text or "(none)",
+                            overview=overview[:OVERVIEW_MAX] or "(none)"),
+                     validate_design, "design", tries=1)  # one call per run
         ctx.ev.emit("design.done", decisions=len(d["decisions"]), data=len(d["data"]), interfaces=len(d["interfaces"]))
         return d
     except Exception as e:  # the design must never stop a run

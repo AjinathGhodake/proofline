@@ -143,3 +143,43 @@ def test_old_state_without_design_and_past_plan_makes_no_call(tmp_path, monkeypa
     orchestrator._plan(ctx, [])  # a change request re-plans: no design call, no crash
     from proofline.agent_context import design_text
     assert design_text(ctx) == ""
+
+
+def test_design_keeps_run_notes_with_big_docs(repo_ctx):
+    from proofline import notes
+    (repo_ctx.root / "README.md").write_text("doc line\n" * 20000)
+    notes.add(repo_ctx.run_dir, "RUNNOTE-SURVIVES")
+    repo_ctx.state["design"] = validate_design({"decisions": ["d" * 300] * 10, "conventions": ["c" * 300] * 8})
+    t = {"title": "A", "steps": "s", "req_ids": ["R1"], "files": ["calc.py"], "new_files": []}
+    p = build(repo_ctx, t, 4000)
+    assert "RUNNOTE-SURVIVES" in p.prefix and p.prefix.startswith("DESIGN")
+
+
+def test_make_design_one_call_and_overview(tmp_path):
+    ctx = Ctx(tmp_path)
+    ctx.cfg["models"] = {"max_tokens": 1000}
+    calls = []
+
+    class Rep:
+        text, truncated, model = "not json", False, "m"
+
+    class LLM:
+        def chat(self, role, msgs, **kw):
+            calls.append(msgs[-1]["content"])
+            return Rep()
+
+        def note_outcome(self, ok):
+            pass
+    ctx.llm = LLM()
+    d = make_design(ctx, ctx.state["requirements"], "an", "calc.py: add")
+    assert len(calls) == 1 and "calc.py: add" in calls[0] and "reuse" in calls[0].lower()
+    assert d == design.empty() and ctx.ev.events[-1][0] == "design.fallback"
+
+
+def test_no_empty_design_file_on_fallback(tmp_path, monkeypatch):
+    ctx = Ctx(tmp_path)
+    monkeypatch.setattr(design, "ask_json", lambda *a, **k: (_ for _ in ()).throw(Invalid("x")))
+    monkeypatch.setattr(orchestrator, "plan_tasks", lambda *a, **k: [])
+    monkeypatch.setattr(orchestrator, "project_docs", lambda c: "docs")
+    phase_plan(ctx, None)
+    assert ctx.state["design"] == design.empty() and not (ctx.run_dir / "spec" / "design.md").exists()
