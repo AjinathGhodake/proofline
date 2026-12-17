@@ -313,7 +313,9 @@ def plan_tasks(ctx, reqs: list[dict], files: list[str], repo_map: str, test_exam
         ctx.ev.emit("plan.fallback", reason=str(e)[:300])
         tasks = [{"title": r["text"][:120], "req_ids": [r["id"]], "files": [], "new_files": [], "test_file": "",
                   "steps": r["text"], "deps": []} for r in reqs]
-    return order_cheapest_first(tasks)
+    for t in tasks:
+        t["priority"] = task_priority(t, reqs)
+    return order_by_priority(tasks)
 
 
 def order_cheapest_first(tasks: list[dict]) -> list[dict]:
@@ -332,3 +334,31 @@ def order_cheapest_first(tasks: list[dict]) -> list[dict]:
         done.add(i)
         order.append(tasks[i])
     return order
+
+
+def task_priority(task: dict, reqs: list[dict]) -> str:
+    """The highest priority among the task's requirements; `should` when none is known."""
+    by_id = {r["id"]: norm_priority(r.get("priority")) for r in reqs}
+    found = [by_id[i] for i in task.get("req_ids") or [] if i in by_id]
+    return min(found, key=PRIORITIES.index) if found else "should"
+
+
+def order_by_priority(tasks: list[dict]) -> list[dict]:
+    """Must, then should, then could, keeping dependencies. `deps` are 1-based positions in the input list and are
+    re-pointed at the new positions. A dependency of a more important task moves up with it (`promoted_from`
+    records its own tier). Inside a tier the order is order_cheapest_first."""
+    rank = [PRIORITIES.index(norm_priority(t.get("priority"))) for t in tasks]
+    eff = list(rank)
+    for i in range(len(tasks) - 1, -1, -1):  # deps point at earlier tasks, so one backwards pass reaches all
+        for d in tasks[i]["deps"]:
+            if 0 < d <= len(tasks) and eff[d - 1] > eff[i]:
+                eff[d - 1] = eff[i]
+    pos = {id(t): i for i, t in enumerate(tasks)}
+    ordered = sorted(order_cheapest_first(tasks), key=lambda t: eff[pos[id(t)]])  # stable: keeps the topological order
+    new_pos = {pos[id(t)]: n for n, t in enumerate(ordered, 1)}
+    for t in ordered:
+        i = pos[id(t)]
+        if eff[i] != rank[i]:
+            t["priority"], t["promoted_from"] = PRIORITIES[eff[i]], PRIORITIES[rank[i]]
+        t["deps"] = [new_pos[d - 1] for d in t["deps"] if 0 < d <= len(tasks)]
+    return ordered
