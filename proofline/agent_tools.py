@@ -682,7 +682,7 @@ class Toolbox:
             rels.append(p)
         header = f"[git rm {' '.join(rels)[:80]}]"
         try:
-            self.ctx.git("rm", "-q", "--", *rels)
+            self.ctx.git("rm", "-f", "-q", "--", *rels)  # -f: a staged-new file refuses plain rm
         except GitError as e:
             return Observation(header + "\n" + str(e), ok=False, header=header)
         for p in rels:

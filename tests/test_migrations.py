@@ -1,7 +1,15 @@
 """Toolchain detection of the target repo's migration generator (Drizzle)."""
 import json
+import os
+import subprocess
+import sys
+from types import SimpleNamespace
 
+from proofline import gates
+from proofline.config import DEFAULTS, deep_merge
+from proofline.orchestrator import Ctx
 from proofline.toolchain import detect
+from test_agent_loop import loop_env  # noqa: F401  (fixture)
 
 
 def _w(p, text=""):
@@ -86,27 +94,21 @@ def test_npm_workspace_and_js_config_use_plain_commands(tmp_path):
 
 
 # -- the gate --------------------------------------------------------------------------------------------------------
-import subprocess
-import sys
-from types import SimpleNamespace
-
-import pytest
-
-from proofline import gates
-from proofline.config import DEFAULTS, deep_merge
-from proofline.orchestrator import Ctx
-from test_agent_loop import loop_env  # noqa: F401  (fixture)
-
 GEN = ("import pathlib, sys, time\n"
        "pathlib.Path('ran').write_text('x')\n"
        "if 'SLEEP' in pathlib.Path('src/db/schema.ts').read_text(): time.sleep(30)\n"
+       "if 'FAIL' in pathlib.Path('src/db/schema.ts').read_text():\n"
+       "    pathlib.Path('drizzle/junk.sql').write_text('x'); pathlib.Path('drizzle/newdir').mkdir(); "
+       "pathlib.Path('drizzle/newdir/f.txt').write_text('x'); pathlib.Path('drizzle/0000_init.sql').write_text('CHANGED')\n"
+       "    pathlib.Path('drizzle/meta/_journal.json').unlink()\n"
+       "    print('Warning: something'); print('Error: column clash'); print('bye'); sys.exit(1)\n"
        "if 'NEWCOL' in pathlib.Path('src/db/schema.ts').read_text():\n"
        "    pathlib.Path('drizzle/0002_gen.sql').write_text('ALTER TABLE t ADD c int;')\n")
 
 
 def _git(root, *args):
     env = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t",
-           "PATH": __import__("os").environ["PATH"], "HOME": str(root)}
+           "PATH": os.environ["PATH"], "HOME": str(root)}
     return subprocess.run(["git", *args], cwd=root, check=True, env=env, capture_output=True, text=True).stdout
 
 
@@ -185,3 +187,40 @@ def test_check_gates_fails_on_migrations(loop_env):  # noqa: F811
                                       "cmd": "echo gen"}]
     g = check_gates(loop_env.ctx, loop_env.t, loop_env.base, Toolbox(loop_env.ctx, loop_env.t, loop_env.base, "tests/test_sub.py"))
     assert not g.ok and g.reason == "migrations" and "git rm drizzle/0001_hand.sql" in g.feedback
+
+
+def test_drift_gate_nonzero_exit_picks_the_error_line_and_restores_everything(tmp_path):
+    e = _setup(tmp_path)
+    _w(e.repo / "src/db/schema.ts", "export const t = 1; // FAIL\n")
+    before = _tree(e.repo / "drizzle")
+    probs = gates.migration_problems(e.ctx, e.base)
+    assert len(probs) == 1 and "Error: column clash" in probs[0] and "did not finish" in probs[0]
+    assert _tree(e.repo / "drizzle") == before  # changed and deleted files back, new ones gone
+    assert not (e.repo / "drizzle/newdir").exists()
+
+
+def test_drift_gate_missing_command_is_an_environment_problem(tmp_path):
+    e = _setup(tmp_path)
+    e.ctx.tc["migrations"][0]["cmd"] = "definitely-not-a-command-xyz"
+    _w(e.repo / "src/db/schema.ts", "export const t = 1; // NEWCOL\n")
+    probs = gates.migration_problems(e.ctx, e.base)
+    assert len(probs) == 1 and "could not run" in probs[0] and "call stuck" in probs[0]
+
+
+def test_glob_schema_value_still_triggers_drift(tmp_path):
+    e = _setup(tmp_path)
+    _w(e.repo / "drizzle.config.ts", 'export default { schema: "./lib/models/*.ts", out: "./drizzle" }')
+    _w(e.repo / "lib/models/user.ts", "export const u = 1;\n")
+    _git(e.repo, "add", "-A")
+    _git(e.repo, "commit", "-qm", "models")
+    base = e.ctx.git.head()
+    _w(e.repo / "lib/models/user.ts", "export const u = 1; // x\n")
+    gates.migration_problems(e.ctx, base)
+    assert (e.repo / "ran").exists()
+
+
+def test_non_list_journal_entries_count_as_none(tmp_path):
+    e = _setup(tmp_path)
+    _w(e.repo / "drizzle/meta/_journal.json", json.dumps({"entries": {"tag": "0000_init"}}))
+    probs = gates.migration_problems(e.ctx, e.base)
+    assert len(probs) == 1 and "0000_init.sql is not listed" in probs[0]

@@ -481,3 +481,16 @@ def test_git_rm_only_inside_migrations(tb):
     assert obs.ok, obs.text
     assert not (root / "apps/api/drizzle/0001_x.sql").exists()
     assert "apps/api/drizzle/0001_x.sql" in tb.changed
+
+
+def test_git_rm_removes_a_staged_new_migration_file(tb):
+    from proofline.repo import Git as RealGit
+    root = tb.ctx.root
+    tb.ctx.git = RealGit(root)
+    (root / "apps/api/drizzle").mkdir(parents=True)
+    (root / "apps/api/drizzle/0009_new.sql").write_text("select 1;\n")
+    tb.ctx.git("add", "-A")  # what name_status does before the gate runs
+    _migrations(tb)
+    obs = tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/0009_new.sql"}))
+    assert obs.ok, obs.text
+    assert not (root / "apps/api/drizzle/0009_new.sql").exists()

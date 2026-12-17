@@ -1,13 +1,14 @@
 """Ground truth: test runs, regression vs baseline, syntax checks, anti-cheat guard."""
 from __future__ import annotations
 
+import fnmatch
 import json
 import posixpath
 import re
 import shutil
 import subprocess
 from collections import Counter
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from .toolchain import is_test_path, parse_results, test_one_cmd
 
@@ -394,9 +395,13 @@ def _snapshot(folder: Path) -> dict[str, bytes]:
 
 
 def _restore(folder: Path, before: dict[str, bytes]) -> bool:
-    """Put the folder back exactly as snapshotted: delete new files, rewrite changed, recreate deleted. False if it failed."""
+    """Put the folder back exactly as snapshotted: delete new files and the directories they leave empty, rewrite changed
+    files, recreate deleted ones. False if any step failed."""
     ok = True
-    now = _snapshot(folder) if folder.is_dir() else {}
+    try:
+        now = _snapshot(folder) if folder.is_dir() else {}
+    except OSError:
+        return False
     for rel in now.keys() - before.keys():
         try:
             (folder / rel).unlink()
@@ -409,41 +414,67 @@ def _restore(folder: Path, before: dict[str, bytes]) -> bool:
                 (folder / rel).write_bytes(data)
             except OSError:
                 ok = False
+    kept = {parent for rel in before for parent in Path(rel).parents}  # directories that held files before
+    for d in sorted((x for x in folder.rglob("*") if x.is_dir()), key=lambda x: len(x.parts), reverse=True) if folder.is_dir() else []:
+        if d.relative_to(folder) not in kept:
+            try:
+                d.rmdir()  # only succeeds when empty
+            except OSError:
+                pass
     return ok
 
 
-def _schema_paths(ctx, m: dict) -> tuple[str, ...]:
-    """Where the schema lives: the config's `schema:` value (relative to the setup dir), else src/db/ and schema.ts files."""
+def _schema_values(ctx, m: dict) -> list[str]:
+    """The config's `schema:` value (relative to the setup dir), as repo-root-relative posix paths or globs."""
     d = str(m.get("dir") or "").strip("/")
-    cfg = Path(ctx.root) / str(m.get("config") or "")
     try:
-        text = cfg.read_text(encoding="utf-8", errors="replace") if m.get("config") else ""
+        text = (Path(ctx.root) / m["config"]).read_text(encoding="utf-8", errors="replace") if m.get("config") else ""
     except OSError:
         text = ""
     found = re.search(r"""\bschema\s*:\s*["']([^"']+)["']""", text)
-    if not found:
-        return ()
-    rel = found.group(1)
-    return (posixpath.normpath(posixpath.join(d, rel)),)
+    return [posixpath.normpath(posixpath.join(d, found.group(1)))] if found else []
+
+
+def _schema_hit(p: str, named: list[str]) -> bool:
+    for s in named:
+        if "*" in s or "?" in s:
+            if PurePosixPath(p).match(s) or fnmatch.fnmatchcase(p, s):
+                return True
+        elif p == s or p.startswith(s.rstrip("/") + "/"):
+            return True
+    return False
 
 
 def _touches_schema(ctx, m: dict, paths: list[str]) -> bool:
     d = str(m.get("dir") or "").strip("/")
     out = str(m.get("out") or "").strip("/")
-    named = _schema_paths(ctx, m)
+    named = _schema_values(ctx, m)
+    pre = d + "/" if d else ""
     for p in paths:
         if out and (p == out or p.startswith(out + "/")):
             return True
-        if is_test_path(p):
+        if is_test_path(p) or not p.startswith(pre):
             continue
-        if d and not (p == d or p.startswith(d + "/")):
-            continue
-        if named:
-            if any(p == s or p.startswith(s.rstrip("/") + "/") for s in named):
-                return True
-        elif p.startswith((d + "/" if d else "") + "src/db/") or p.endswith("schema.ts"):
+        if _schema_hit(p, named) or p.startswith(pre + "src/db/") or p.endswith("schema.ts"):
             return True
     return False
+
+
+_NOT_RUNNING = re.compile(r"command not found|not found|cannot find module|no such file", re.I)
+_ERROR_LINE = re.compile(r"error|cannot|not found|failed", re.I)
+
+
+def _generator_problem(cmd: str, res) -> str:
+    if res.timed_out:
+        return (f'the migration generator did not finish ("{cmd}": timed out); it may be asking about a rename: '
+                "make the schema change in smaller steps")
+    lines = [ln.strip() for ln in (res.out or "").splitlines() if ln.strip()]
+    excerpt = next((ln for ln in lines if _ERROR_LINE.search(ln)), lines[-1] if lines else "no output")[:200]
+    if res.code == 127 or _NOT_RUNNING.search(res.out or ""):
+        return (f'the migration generator could not run ("{cmd}": {excerpt}); this is an environment problem, '
+                "not your change: call stuck and say so")
+    return (f'the migration generator did not finish ("{cmd}": {excerpt}); it may be asking about a rename: '
+            "make the schema change in smaller steps")
 
 
 def migration_problems(ctx, base: str) -> list[str]:
@@ -458,8 +489,8 @@ def migration_problems(ctx, base: str) -> list[str]:
         out, cmd, journal = str(m.get("out") or "").strip("/"), str(m.get("cmd") or ""), str(m.get("journal") or "")
         folder = Path(ctx.root) / out
         try:
-            entries = json.loads((Path(ctx.root) / journal).read_text(encoding="utf-8")).get("entries") or []
-            tags = {e.get("tag") for e in entries if isinstance(e, dict)}
+            entries = json.loads((Path(ctx.root) / journal).read_text(encoding="utf-8")).get("entries")
+            tags = {e.get("tag") for e in entries if isinstance(e, dict)} if isinstance(entries, list) else set()
         except (OSError, ValueError, AttributeError):
             tags = set()
         for f in sorted(folder.glob("*.sql")) if folder.is_dir() else []:
@@ -473,16 +504,24 @@ def migration_problems(ctx, base: str) -> list[str]:
             changed = [p for _, p in ctx.git.name_status(base)]
         if not _touches_schema(ctx, m, changed):
             continue
-        before = _snapshot(folder) if folder.is_dir() else {}
+        try:
+            before = _snapshot(folder) if folder.is_dir() else {}
+        except OSError as e:
+            problems.append(f"the migrations folder {out} could not be read for the check ({type(e).__name__}); "
+                            "ask for it to be reset")
+            continue
         try:
             res = ctx.sh(cmd, ctx.cfg["exec"].get("migrate_timeout_s", 120))
-            after = _snapshot(folder) if folder.is_dir() else {}
+            try:
+                after = _snapshot(folder) if folder.is_dir() else {}
+            except OSError:
+                after = None
         finally:
             restored = _restore(folder, before)
         if res.timed_out or res.code != 0:
-            first = ((res.out or "").strip().splitlines() or ["no output"])[0] if not res.timed_out else "timed out"
-            problems.append(f'the migration generator did not finish ("{cmd}": {first}); it may be asking about a rename: '
-                            "make the schema change in smaller steps")
+            problems.append(_generator_problem(cmd, res))
+        elif after is None:
+            problems.append(f"the migrations folder {out} could not be read after the generator ran; ask for it to be reset")
         elif after != before:
             problems.append(f'the schema has changes no migration covers: run "{cmd}" and keep the files it writes')
         if not restored:
