@@ -42,11 +42,15 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
     syn = gates.syntax_errors(ctx, changed)
     if syn:
         return _fail("syntax", "the change has syntax errors:\n" + "\n".join(syn[:10]))
-    allow = stale + [tb.test_file] + (ctx.stale_test_files(t) if removal else [])
+    made = gates.run_made_tests(ctx, t)
+    allow = stale + made + [tb.test_file] + (ctx.stale_test_files(t) if removal else [])
     if t.get("allow_test_edits") and not removal:
         edited = [p for s, p in ctx.git.name_status(base) if s == "M" and is_test_path(p) and p != tb.test_file]
         if edited:
             t["updated_existing_tests"] = edited
+    corrected = [p for s, p in ctx.git.name_status(base) if s == "M" and p in made and p != tb.test_file]
+    if corrected:
+        t["updated_run_tests"] = corrected
     problems = gates.anticheat(ctx, base, protected=None, allow_test_changes=allow, allow_test_delete=removal)
     if problems:
         return _fail("guard", "the change fails these checks:\n" + "\n".join(problems[:10]))

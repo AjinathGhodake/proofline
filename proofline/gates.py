@@ -378,3 +378,10 @@ def lint(ctx, paths: list[str]) -> tuple[bool, str]:
     cmd = tpl.replace("{files}", " ".join(files)) if "{files}" in tpl else tpl
     r = ctx.sh(cmd, 180)
     return r.code == 0, r.out[-3000:]
+
+
+def run_made_tests(ctx, t: dict) -> list[str]:
+    """Test files that other, finished tasks of this run created: this task may correct them (tests from before the run stay locked)."""
+    from .orchestrator import DONE_STATES
+    return sorted({p for o in ctx.state.get("tasks", []) if o is not t and o.get("id") != t.get("id")
+                   and o.get("status") in DONE_STATES for p in o.get("tests_created") or []})

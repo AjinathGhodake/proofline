@@ -156,6 +156,14 @@ def test_happy_path_red_then_edit_then_done_commits(loop_env):
     assert loop_env.transcript()["steps"] == 5
 
 
+def test_run_made_test_edit_passes_the_gates(loop_env):
+    loop_env.ctx.state["tasks"].append({"id": "T00", "status": "passed", "tests_created": ["tests/test_calc.py"]})
+    edit = act(action="edit", path="tests/test_calc.py", old="== 3\n", new="== 3\n    assert add(2, 2) == 4\n")
+    loop_env.script([edit] + happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert loop_env.t["updated_run_tests"] == ["tests/test_calc.py"]
+
+
 def test_gate_failure_feeds_back_instead_of_restarting(loop_env):
     loop_env.script([write_test_action(SUB_TEST), run_test(), bad_edit(), done(), fix_edit(), done()])
     assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"

@@ -106,7 +106,7 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
         "assumptions": st.get("assumptions", []),
         "priorities": _priorities(st, live),
         "tasks": [{k: t.get(k) for k in ("id", "title", "req_ids", "status", "attempts", "commit", "tests_added",
-                                          "test_result", "notes", "cr_version", "kind", "started_at", "finished_at")}
+                                          "test_result", "notes", "updated_run_tests", "cr_version", "kind", "started_at", "finished_at")}
                   | _loop_use(t) for t in tasks],
         "crs": crs,
         "usage": usage,
@@ -424,6 +424,8 @@ def render_factory_md(r: dict) -> str:
         for n in t.get("notes") or []:
             if "revised" in n or "contradict" in n:
                 dec.append(f"- {t['id']}: {n}")
+        if t.get("updated_run_tests"):
+            dec.append(f"- {t['id']} corrected tests written earlier in this run: {', '.join(t['updated_run_tests'])}")
     L += dec or ["- No open questions: the brief was specific enough."]
     L += ["", "## Where it got stuck, and what the human did", ""]
     stuck = [f"- {t['id']} {t['title']}: {t['status']}. {'; '.join(t.get('notes') or [])[:300]}"

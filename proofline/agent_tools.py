@@ -493,7 +493,8 @@ class Toolbox:
         if why:
             return self._bad(f"{p}: {why}")
         if is_test_path(p) and p != self.test_file:
-            if not (self.t.get("allow_test_edits") or p in self.ctx.state.get("stale_tests", [])):
+            if not (self.t.get("allow_test_edits") or p in self.ctx.state.get("stale_tests", [])
+                    or p in gates.run_made_tests(self.ctx, self.t)):
                 return self._bad(f"{p} is an existing test file; only the acceptance test {self.test_file} may be changed")
         elif not is_test_path(p) and p != self.test_file and not (self.red_seen or self.already_green):
             return self._bad(f"write a failing test first: save it to {self.test_file} and run the test action "

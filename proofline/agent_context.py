@@ -5,6 +5,7 @@ import json
 import re
 from pathlib import Path
 
+from . import gates
 from .spec import prompt
 from .toolchain import is_test_path, test_one_cmd
 
@@ -146,6 +147,13 @@ def exact_names(ctx, t: dict) -> str:
     return ("USE THESE EXACT NAMES (do not rename them or invent others for the same thing):\n" + "\n".join(rows) + "\n") if rows else ""
 
 
+def run_tests_line(ctx, t: dict) -> str:
+    """The RULES line naming tests earlier tasks of this run wrote, which this task may correct. "" when there are none."""
+    made = gates.run_made_tests(ctx, t)
+    return ("- These tests were written by earlier tasks of this run and may be corrected if they contradict an older "
+            "test or the docs (say why in done's summary): " + ", ".join(made) + "\n") if made else ""
+
+
 def opening_message(ctx, t: dict, test_file: str) -> str:
     from .orchestrator import clarifications
     from .repo import repo_map
@@ -182,7 +190,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                   new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                              if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
-                  helpers=help_txt, docs=(f"{design}\n" if design else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
+                  helpers=help_txt, docs=(f"{design}\n" if design else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules, run_tests=run_tests_line(ctx, t),
                   guidance=guidance, history=history, note_action="", checks=checks_line(ctx, test_file))
 
 
@@ -199,7 +207,7 @@ def opening_from_pack(ctx, t: dict, test_file: str, pack, why: str = "") -> str:
         new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                    if new else ""), test_file=test_file,
         test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=above, helpers=above,
-        docs=above, repo_map="(use ls and grep)", rules="", guidance="", history="", note_action=NOTE_ACTION,
+        docs=above, repo_map="(use ls and grep)", rules="", run_tests=run_tests_line(ctx, t), guidance="", history="", note_action=NOTE_ACTION,
         checks=checks_line(ctx, test_file))
     if why:
         text += "\n\nThe previous rung failed because: " + " ".join(str(why).split())[:300] + "\n"

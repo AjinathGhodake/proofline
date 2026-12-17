@@ -161,6 +161,34 @@ def test_stale_test_may_be_written(tb_red):
     assert tb_red.run(Action("write", {"path": "tests/test_calc.py", "content": "# ok\n"})).ok
 
 
+def _earlier_task(tb, status="passed", created=("tests/test_t16.py",), tid="T16"):
+    tb.ctx.state.setdefault("tasks", []).append({"id": tid, "status": status, "tests_created": list(created)})
+
+
+def test_write_allows_a_test_made_earlier_this_run(tb_red):
+    (tb_red.ctx.root / "tests" / "test_t16.py").write_text("def test_x():\n    assert True\n")
+    _earlier_task(tb_red)
+    tb_red.t["id"] = "T17"
+    assert tb_red.run(Action("write", {"path": "tests/test_t16.py", "content": "# fixed\n"})).ok
+
+
+def test_write_still_refuses_a_preexisting_test(tb_red):
+    _earlier_task(tb_red)
+    o = tb_red.run(Action("write", {"path": "tests/test_calc.py", "content": ""}))
+    assert not o.ok and "existing test file" in o.text
+
+
+def test_run_made_tests_excludes_own_and_unfinished(tb):
+    from proofline import gates
+    tb.t["id"] = "T17"
+    tb.t["tests_created"] = ["tests/test_own.py"]
+    tb.ctx.state["tasks"] = [tb.t]
+    _earlier_task(tb, "blocked", ("tests/test_b.py",), "T15")
+    _earlier_task(tb, "passed", ("tests/test_z.py", "tests/test_a.py"), "T14")
+    _earlier_task(tb, "already-satisfied", ("tests/test_a.py",), "T13")
+    assert gates.run_made_tests(tb.ctx, tb.t) == ["tests/test_a.py", "tests/test_z.py"]
+
+
 def test_paths_and_commands_are_fenced(tb_red):
     for p in ("../x.py", "/etc/passwd", ".env", "pnpm-lock.yaml"):
         assert not tb_red.run(Action("write", {"path": p, "content": "x"})).ok

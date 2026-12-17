@@ -33,7 +33,7 @@ RULES:
 - The test must use the behaviour the way a user or caller does (click the button and check what appears, call the endpoint with a real record from the seeded data and check the result), not only check that something exists.
 - Only the acceptance test file may be a test you write or change, unless the task removes behaviour.
 - Test command for the acceptance test: $test_cmd
-$rules
+$run_tests$rules
 $guidance
 $history
 PROJECT DOCS (the rules of the business and the API; follow them exactly):
