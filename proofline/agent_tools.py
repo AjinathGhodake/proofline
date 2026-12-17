@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import gates, notes
-from .index import MAX_BYTES, Symbol, _parse_symbols
+from .index import MAX_BYTES, Symbol, _parse_symbols, _terms
 from .protocol import ParseError, extract_json, fuzzy_replace, safe_rel, strip_think
 from .toolchain import is_test_path
 from .util import trim_output
@@ -204,10 +204,6 @@ def _numbered(lines: list[str], first: int) -> str:
     return "\n".join(f"{first + i:4d}| {ln[:300]}" for i, ln in enumerate(lines))
 
 
-def _split_terms(ident: str) -> list[str]:
-    return [p.lower() for p in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", ident)]
-
-
 def _clip_find(text: str, cap: int = 1500) -> str:
     return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0]
 
@@ -311,15 +307,17 @@ class Toolbox:
         p, err = self._path(args)
         if err:
             return err
-        why = gates.forbidden_reason(p)
-        if why and ".env" in why:
+        why = self._env_why(p)
+        if why:
             return self._bad(f"{p}: {why}")
         f = Path(self.ctx.root) / p
         if not f.is_file():
             if p in (self.t.get("new_files") or []):
                 return self._bad(f"{p} does not exist yet: this task creates it (after the acceptance test has run red)")
             return self._bad(f"{p} does not exist (use ls or grep to find the right path)")
-        lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        text = f.read_text(encoding="utf-8", errors="replace")
+        # symbol ranges come from the index parser, which counts "\n" only; splitlines would also split on \x0c, \u2028 ...
+        lines = text.splitlines() if not args.get("symbol") else text.split("\n")[:len(text.split("\n")) - text.endswith("\n")]
         if args.get("symbol"):
             sym = str(args["symbol"])
             defs = [s for s in self._live_symbols(p) if s.name == sym]
@@ -342,6 +340,12 @@ class Toolbox:
         more = f"\n[more: read again with \"start\": {end + 1}]" if end < len(lines) else ""
         return Observation(header + "\n" + _numbered(chunk, start) + more, header=header)
 
+    @staticmethod
+    def _env_why(p: str) -> str:
+        """The reason read refuses a secrets file (.env, .env.json, a/.env.ts ...), or ''."""
+        why = gates.forbidden_reason(p)
+        return why if why and ".env" in why else ""
+
     def _live_symbols(self, p: str) -> list[Symbol]:
         """Symbols of one file parsed from disk now, so line ranges stay right after the model's edits."""
         f = Path(self.ctx.root) / p
@@ -349,7 +353,7 @@ class Toolbox:
             if f.stat().st_size > MAX_BYTES:
                 return []
             text = f.read_bytes().decode("utf-8")
-            last = len(text.splitlines())  # the index's last symbol ends one line past a file's final newline
+            last = len(text.split("\n")) - text.endswith("\n")  # the index's last symbol ends one line past a file's final newline
             return [s._replace(end=max(s.start, min(s.end, last))) for s in _parse_symbols(text, f.suffix.lower())]
         except (OSError, UnicodeDecodeError):
             return []
@@ -361,23 +365,24 @@ class Toolbox:
         name, text = str(args.get("name") or "").strip(), str(args.get("text") or "").strip()
         if not name and not text:
             return self._bad("'name' (a function or class name) or 'text' (words to search for) is required")
-        mine = [c for c in self.changed if c not in idx.files]  # files this run created are not in the index
+        changed = [c for c in self.changed if not self._env_why(c)]
+        mine = [c for c in changed if c not in idx.files]  # files this run created are not in the index
         if name:
-            paths = sorted({f for f, _s in idx.definitions(name)} | set(self.changed))
+            paths = sorted({f for f, _s in idx.definitions(name) if not self._env_why(f)} | set(changed))
             rows = [f"{f}:{s.start}-{s.end} {s.kind} {s.name}" for f in paths
                     for s in self._live_symbols(f) if s.name == name]
             if rows:
                 return Observation(_clip_find("\n".join(rows[:10])))
-            names = {s.name for f in idx.files for s in idx.symbols(f)}
+            names = {s.name for f in idx.files if not self._env_why(f) for s in idx.symbols(f)}
             for f in mine:
                 names |= {s.name for s in self._live_symbols(f)}
             close = difflib.get_close_matches(name, sorted(names), n=3, cutoff=0.6)
             return Observation(f"no definition of {name}" + (f"; closest names: {', '.join(close)}" if close else ""))
         terms = {t.lower() for t in re.findall(r"[A-Za-z0-9]+", text)}
         out = []
-        for f, _score in idx.search(text, 5):
-            ranked = sorted(self._live_symbols(f), key=lambda s: -len(terms & {t for t in _split_terms(s.name)}))
-            hit = [f"{s.name} ({s.start}-{s.end})" for s in ranked if terms & set(_split_terms(s.name))][:3]
+        for f in [f for f, _score in idx.search(text, 15) if not self._env_why(f)][:5]:
+            ranked = sorted(self._live_symbols(f), key=lambda s: -len(terms & set(_terms(s.name))))
+            hit = [f"{s.name} ({s.start}-{s.end})" for s in ranked if terms & set(_terms(s.name))][:3]
             out.append(f"{f}: {', '.join(hit) or '(no matching symbol)'}")
         return Observation(_clip_find("\n".join(out)) if out else f"nothing in the index matches {text!r}; try grep")
 

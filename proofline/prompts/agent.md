@@ -7,10 +7,10 @@ $requirements
 FILES TO LOOK AT FIRST: $files$new_files
 
 ACTIONS (one per reply, as a JSON object with an "action" key; read, grep, ls and find may also come as a list of up to 5):
-- {"action": "read", "path": "src/a.py", "start": 1, "end": 200}   read lines start..end of a file (start and end optional; at most 200 lines per read); or {"action": "read", "path": "src/a.py", "symbol": "total"} reads just that function or class
+- {"action": "read", "path": "src/a.py", "start": 1, "end": 200}   read lines start..end of a file (start and end optional; at most 200 lines per read); or {"action": "read", "path": "src/a.py", "symbol": "total"} reads just that function or class (defined more than once: you get the list of ranges, send read again with "start"/"end"; the 200-line cap and "more" continuation still apply)
 - {"action": "grep", "pattern": "regex", "glob": "src/**/*.py"}   search file contents; "glob" (optional, e.g. "apps/web/**/*.tsx" or "*.py") limits the files searched, "path" (optional) limits to a folder
 - {"action": "ls", "dir": "src"}   list a directory
-- {"action": "find", "name": "generateTankPlan"}   where a function or class is defined (path:start-end); {"action": "find", "text": "safe plan revenue"} finds the files and symbols that best match some words. Use it instead of grep to locate code
+- {"action": "find", "name": "generateTankPlan"}   where a function or class is defined (path:start-end); {"action": "find", "text": "safe plan revenue"} finds the files and symbols that best match some words (text search covers only files indexed when the run started; a file you created shows up in name lookups). Use it instead of grep to locate code
 - {"action": "edit", "path": "src/a.py", "old": "exact existing text", "new": "replacement"}   replace text that is in the file exactly once
 - {"action": "write", "path": "src/new.py", "content": "whole file"}   create or overwrite a file
 - {"action": "test", "path": "$test_file"}   run a test file and see the result

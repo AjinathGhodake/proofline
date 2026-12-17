@@ -768,6 +768,29 @@ def test_symbol_lookup_follows_edits(loop_env):
     assert "c.ts:1-3 function fresh" in _tool(loop_env, action="find", name="fresh").text
 
 
+def test_find_skips_env_files(loop_env):
+    (loop_env.repo / "a").mkdir(exist_ok=True)
+    _find_env(loop_env, {"a.ts": TS_SRC, ".env.json": '{"safePlanRevenue": "secret"}\n',
+                         "a/.env.ts": "export function hello() {\n  return 1;\n}\n"})
+    text = _tool(loop_env, action="find", text="safe plan revenue safePlanRevenue hello").text
+    assert ".env" not in text
+    obs = _tool(loop_env, action="find", name="hello")
+    assert ".env" not in obs.text and obs.text.startswith("no definition of hello")
+    (loop_env.repo / ".env.ts").write_text("export function leaked() {\n  return 1;\n}\n")
+    _tool(loop_env, action="ls", dir=".")
+    loop_env._tb.changed.append(".env.ts")
+    assert ".env" not in _tool(loop_env, action="find", name="leaked").text
+
+
+def test_symbol_read_numbers_lines_like_the_parser(loop_env):
+    src = "// a\x0c b\n// \u2028 c\nexport function odd() {\n  return 1;\n}\n"
+    _find_env(loop_env, {"a.ts": src})
+    found = _tool(loop_env, action="find", name="odd").text.splitlines()[-1]
+    assert found == "a.ts:3-5 function odd"
+    out = _tool(loop_env, action="read", path="a.ts", symbol="odd").text.splitlines()
+    assert out[0] == "[read a.ts 3-5 of 5]" and out[1].endswith("export function odd() {") and out[3].endswith("}")
+
+
 def test_find_batches():
     from proofline.agent_tools import parse_actions
     acts = parse_actions('[{"action":"find","name":"a"},{"action":"read","path":"x"},{"action":"grep","pattern":"p"},{"action":"ls"}]')
