@@ -254,6 +254,30 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
 
 # ------------------------------------------------------------------ planning
 
+def _names(x) -> list[str]:
+    """The names a task consumes or produces: at most 6 strings of at most 200 characters; anything else is dropped."""
+    return [s[:200] for s in (v.strip() for v in x if isinstance(v, str)) if s][:6] if isinstance(x, list) else []
+
+
+def plan_md(tasks: list[dict], reqs: list[dict]) -> str:
+    """The plan for people to read: one section per task, with the names it consumes and produces."""
+    lines = ["# Plan", ""]
+    for i, t in enumerate(tasks, 1):
+        tag = norm_priority(t.get("priority")).upper()
+        promo = f" (promoted from {t['promoted_from']})" if t.get("promoted_from") else ""
+        lines.append(f"### {t.get('id') or f'T{i:02d}'} [{tag}]{promo} {t.get('title', '')}")
+        deps = t.get("dep_ids") or t.get("deps") or []
+        lines += [f"Requirements: {', '.join(t.get('req_ids') or []) or '-'}",
+                  f"Files: {', '.join(t.get('files') or []) or '-'}",
+                  f"New files: {', '.join(t.get('new_files') or []) or '-'}",
+                  f"Test file: {t.get('test_file') or '-'}",
+                  f"Depends on: {', '.join(str(d) for d in deps) or '-'}"]
+        for label, key in (("Consumes", "consumes"), ("Produces", "produces")):
+            lines.append(f"{label}: " + ("; ".join(t.get(key) or []) or "-"))
+        lines += [f"Steps: {t.get('steps', '')}", ""]
+    return "\n".join(lines)
+
+
 def plan_tasks(ctx, reqs: list[dict], files: list[str], repo_map: str, test_examples: list[str],
                extra: str = "", max_tasks: int = 12, docs: str = "(none)") -> list[dict]:
     existing = set(files)
@@ -298,10 +322,11 @@ def plan_tasks(ctx, reqs: list[dict], files: list[str], repo_map: str, test_exam
             if not fs and not new:
                 raise Invalid(f"task {i} lists no files; use paths from the map")
             tf = str(t.get("test_file") or "").strip()
+            iface = {k: _names(t.get(k)) for k in ("consumes", "produces")}
             deps = [int(d) for d in (t.get("depends_on") or []) if str(d).isdigit() and 0 < int(d) < i]
             out.append({"title": title, "req_ids": rids, "files": fs[:4], "new_files": new[:3],
                         "test_file": resolve(tf) or tf, "steps": str(t.get("steps") or title)[:1500], "deps": deps,
-                        **({"core": True} if t.get("core") is True else {})})
+                        **iface, **({"core": True} if t.get("core") is True else {})})
         return out
 
     user = prompt("plan", requirements=render_reqs(reqs), extra=extra, map=repo_map, docs=docs,

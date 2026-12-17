@@ -23,7 +23,7 @@ from .index import Index, build as build_index
 from .repo import Git, list_files, repo_map
 from . import browser, floor, messages
 from .report import write_handover, write_pack
-from .spec import apply_priority_answer, diff_requirements, make_requirements, norm_priority, plan_tasks, priority_clauses, render_reqs, requirements_md
+from .spec import apply_priority_answer, diff_requirements, make_requirements, norm_priority, plan_md, plan_tasks, priority_clauses, render_reqs, requirements_md
 from .toolchain import detect, is_test_path, wrap
 from .util import clock, log_command, read_json, run as run_cmd, trim_output, write_json
 from .worker import fix_regression, run_task
@@ -576,7 +576,7 @@ def split_task(ctx, t: dict, guidance: str = "", proposal: list[dict] | None = N
     st["tasks"][first_pending:first_pending] = subs
     t["status"] = "superseded"
     t["superseded_by"] = ids
-    write_json(ctx.run_dir / "spec" / "tasks.json", st["tasks"])
+    _save_tasks(ctx, st["tasks"])
     ctx.save()
     ctx.ev.emit("task.split", task=t["id"], into=ids, why=" | ".join((t.get("notes") or [])[-2:])[:300])
     return ids
@@ -707,7 +707,7 @@ def apply_message(ctx, cr: dict) -> None:
     if not any(m.get("key") == cr.get("key") for m in st.get("messages", [])):
         messages.record(ctx, cr, r, outcome, "\n\n".join(replies))
     if kind == "task_command":
-        write_json(ctx.run_dir / "spec" / "tasks.json", st["tasks"])
+        _save_tasks(ctx, st["tasks"])
     ctx.save()
     ctx.ev.emit("human.message_applied", key=cr.get("key"), kind=kind, outcome=outcome)
 
@@ -727,6 +727,12 @@ def _plan(ctx: Ctx, reqs, extra="", max_tasks=None) -> list[dict]:
         extra += "\n\nDESIGN (use these exact names):\n" + design_md(ctx.state["design"])
     return plan_tasks(ctx, reqs, files, rmap, tests, extra=extra + clarifications(ctx), docs=project_docs(ctx),
                       max_tasks=max_tasks or int(ctx.cfg["tasks"]["max_tasks"]))
+
+
+def _save_tasks(ctx: Ctx, tasks: list[dict]):
+    """tasks.json for the program and plan.md for people, written together."""
+    write_json(ctx.run_dir / "spec" / "tasks.json", tasks)
+    (ctx.run_dir / "spec" / "plan.md").write_text(plan_md(tasks, ctx.state.get("requirements") or []), encoding="utf-8")
 
 
 def _assign_ids(ctx: Ctx, tasks: list[dict], cr_version=None, kind="build") -> list[dict]:
@@ -754,7 +760,7 @@ def phase_plan(ctx: Ctx, watcher):
         ctx.save()
     tasks = _assign_ids(ctx, _plan(ctx, reqs))
     st["tasks"] = tasks
-    write_json(ctx.run_dir / "spec" / "tasks.json", tasks)
+    _save_tasks(ctx, tasks)
     ctx.ev.emit("plan.done", tasks=len(tasks), ids=[t["id"] for t in tasks])
     st["phase"] = "tasks"
     ctx.save()
@@ -829,7 +835,7 @@ def apply_cr(ctx: Ctx, cr: dict):
                impact={"modified": mod, "added": add, "removed": rem, "stale_tasks": stale,
                        "superseded_tasks": superseded, "new_tasks": [t["id"] for t in new_tasks]},
                task_ids=[t["id"] for t in new_tasks])
-    write_json(ctx.run_dir / "spec" / "tasks.json", st["tasks"])
+    _save_tasks(ctx, st["tasks"])
     ctx.save()
     ctx.ev.emit("cr.applied", cr=rec["id"], version=version, modified=mod, added=add, removed=rem, stale=stale,
                 new_tasks=rec["task_ids"], plan_s=round(rec["applied_at"] - rec["noticed_at"], 1))
@@ -1023,7 +1029,7 @@ def journey_task(ctx: Ctx) -> bool:
         t["start_after"] = edit[0]
     j["rounds"] += 1
     st["tasks"].append(t)
-    write_json(ctx.run_dir / "spec" / "tasks.json", st["tasks"])
+    _save_tasks(ctx, st["tasks"])
     ctx.save()
     ctx.ev.emit("journey.task", task=t["id"], round=j["rounds"], problems=j["problems"][:4])
     return True

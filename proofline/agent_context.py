@@ -136,6 +136,15 @@ def design_text(ctx) -> str:
     return design_md((getattr(ctx, "state", None) or {}).get("design") or {})
 
 
+def exact_names(ctx, t: dict) -> str:
+    """The names the task must use: what it produces and consumes, plus what its dependencies produce. "" when none."""
+    by_id = {x.get("id"): x for x in (getattr(ctx, "state", None) or {}).get("tasks") or []}
+    own = [("This task produces", t.get("produces")), ("This task consumes", t.get("consumes"))]
+    deps = [(f"Built by {d}", by_id[d].get("produces")) for d in t.get("dep_ids") or [] if d in by_id]
+    rows = [f"{label}:\n" + "\n".join(f"- {n}" for n in names) for label, names in own + deps if names]
+    return ("USE THESE EXACT NAMES (do not rename them or invent others for the same thing):\n" + "\n".join(rows) + "\n") if rows else ""
+
+
 def opening_message(ctx, t: dict, test_file: str) -> str:
     from .orchestrator import clarifications
     from .repo import repo_map
@@ -158,6 +167,8 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
     notes = list(dict.fromkeys(list(t.get("guidance") or []) + list(ctx.state.get("guidance_all") or [])))
     guidance = ("\nGUIDANCE FROM EARLIER RUNS AND THE HUMAN:\n" + "\n".join(f"- {g}" for g in notes) + "\n") if notes else ""
     guidance += clarifications(ctx)
+    names = exact_names(ctx, t)
+    guidance += ("\n" + names) if names else ""
     hist = t.get("history") or []
     history = ("\nEARLIER ATTEMPTS AT THIS TASK (do not repeat what failed):\n" + "\n".join(
         f"- attempt {h.get('attempt_no')}: models {', '.join(h.get('models') or [])}; {h.get('steps', 0)} steps; "

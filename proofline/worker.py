@@ -503,6 +503,25 @@ def _safe_restore(ctx, base):
         ctx.ev.emit("task.restore_error", error=str(e)[:300])
 
 
+_KIND_WORDS = {"function", "endpoint", "component", "type", "table", "hook", "class", "method", "def", "const", "the",
+               "get", "post", "put", "patch", "delete", "returns", "in", "a", "an", "new"}
+
+
+def _interfaces_missing(ctx, t: dict, commit: str):
+    """Non-blocking: log the produced names that appear nowhere in the task's commit. Never fails the task."""
+    try:
+        text = ctx.git("show", "--format=", "-U0", commit, check=False)
+        missing = []
+        for entry in t["produces"]:
+            toks = [w for w in re.findall(r"[\w/.\-]+", entry) if w.strip("./-") and w.lower() not in _KIND_WORDS]
+            if toks and toks[0] not in text:
+                missing.append(entry)
+        if missing:
+            ctx.ev.emit("interfaces.missing", task=t["id"], names=missing)
+    except Exception:
+        pass
+
+
 def _finish(ctx, t, status, note="", commit=None):
     t["status"] = status
     t["finished_at"] = time.time()
@@ -514,6 +533,8 @@ def _finish(ctx, t, status, note="", commit=None):
         t["commit"] = commit
     ctx.state["current_task"] = None
     ctx.save()
+    if status == "passed" and commit and t.get("produces"):
+        _interfaces_missing(ctx, t, commit)
     ctx.ev.emit(f"task.{'requeued' if status == 'pending' else status}", task=t["id"], note=note[:300],
                 commit=commit or "", seconds=round(t["finished_at"] - t["started_at"], 1))
     return status
