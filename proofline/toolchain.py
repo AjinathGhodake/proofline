@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import posixpath
 import re
 import shlex
 import shutil
@@ -28,7 +29,7 @@ def detect(root, ex: dict) -> dict:
     root = Path(root)
     docker = ex.get("mode") == "docker"
     tc = {"lang": "unknown", "framework": "unknown", "install": "", "test": "", "test_one": "", "lint": "",
-          "py": "python" if docker else ".venv/bin/python"}
+          "py": "python" if docker else ".venv/bin/python", "migrations": []}
     if (root / "package.json").exists():
         pkg = {}
         try:
@@ -67,6 +68,7 @@ def detect(root, ex: dict) -> dict:
                       test_one="{pnpm_pkgs}", workspace=[d for d in pkgs if fws[d] != "npm"] or pkgs)
             if any('"typecheck"' in _read(root / d, "package.json") for d in pkgs):
                 tc["typecheck"] = "pnpm -r --no-bail --if-present run typecheck"  # every package, also after one fails
+        tc["migrations"] = _drizzle_setups(root, pkgs, (root / "pnpm-lock.yaml").exists())
     elif any((root / f).exists() for f in ("pyproject.toml", "requirements.txt", "setup.py", "setup.cfg", "Pipfile")) \
             or list(root.glob("*.py")):
         py = tc["py"]
@@ -109,7 +111,43 @@ def detect(root, ex: dict) -> dict:
             tc[k] = v
         elif v == "":
             tc[k] = ""
+    mg = ex.get("migrate_gen", "auto")
+    if mg == "":
+        tc["migrations"] = []
+    elif mg != "auto":
+        if not tc["migrations"] and (root / "drizzle").is_dir():
+            tc["migrations"] = [{"dir": "", "config": "", "out": "drizzle", "journal": "drizzle/meta/_journal.json", "cmd": ""}]
+        for m in tc["migrations"]:
+            m["cmd"] = mg
     return tc
+
+
+_DRIZZLE_CONFIGS = ("drizzle.config.ts", "drizzle.config.js", "drizzle.config.mjs", "drizzle.config.cjs", "drizzle.config.mts")
+
+
+def _drizzle_setups(root: Path, pkgs: list[str], pnpm: bool) -> list[dict]:
+    """Drizzle migration setups: root and workspace packages that have a drizzle config and drizzle-kit."""
+    out = []
+    for d in ["", *pkgs]:
+        base = root / d if d else root
+        cfg = next((c for c in _DRIZZLE_CONFIGS if (base / c).exists()), None)
+        try:
+            pkg = json.loads(_read(base, "package.json"))
+        except json.JSONDecodeError:
+            pkg = {}
+        if not cfg or "drizzle-kit" not in {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}:
+            continue
+        m = re.search(r"out\s*:\s*[\"']([^\"']+)[\"']", _read(base, cfg))
+        o = posixpath.normpath(posixpath.join(d, m.group(1) if m else "drizzle"))
+        name = next((k for k, v in (pkg.get("scripts") or {}).items() if "drizzle-kit generate" in str(v)), None)
+        if name and pnpm:
+            cmd = f"pnpm --filter ./{d} run {name}" if d else f"pnpm run {name}"
+        elif name:
+            cmd = f"npm --prefix {d} run {name}" if d else f"npm run {name}"
+        else:
+            cmd = f"cd {d} && npx drizzle-kit generate" if d else "npx drizzle-kit generate"
+        out.append({"dir": d, "config": posixpath.join(d, cfg), "out": o, "journal": posixpath.join(o, "meta/_journal.json"), "cmd": cmd})
+    return out
 
 
 def _workspace_packages(root: Path) -> list[str]:

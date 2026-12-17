@@ -63,6 +63,8 @@ DEFAULTS = {
         "lint_blocking": False,
         "install_timeout_s": 900,
         "test_timeout_s": 600,
+        "migrate_gen": "auto",      # auto = detect (Drizzle); "" = off; other = command replacing the detected one
+        "migrate_timeout_s": 120,
     },
     "cr": {
         "file_globs": ["CHANGE_REQUEST*", "CHANGE-REQUEST*", "change_request*", "change-request*",
