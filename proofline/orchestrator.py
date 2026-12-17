@@ -60,9 +60,15 @@ def release_dependants(tasks: list[dict], tid: str) -> list[str]:
     freed, todo = [], [tid]
     while todo:
         cur = todo.pop()
+        names = {cur}  # `cur` and every task it was split from, up the chain: dependants name the original
+        while True:
+            more = {x["id"] for x in tasks if names & set(x.get("superseded_by") or [])} - names
+            if not more:
+                break
+            names |= more
         for x in tasks:
             if x.get("status") == "blocked" and x.get("blocked_reason") == "dependency blocked" \
-                    and cur in (x.get("dep_ids") or []):
+                    and names & set(x.get("dep_ids") or []):
                 x.pop("blocked_reason", None)
                 x["status"] = "pending"
                 freed.append(x["id"])

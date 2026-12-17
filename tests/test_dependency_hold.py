@@ -264,3 +264,21 @@ def test_names_skip_a_removed_dependency(ctx):
                           task("T02", "superseded", produces=["split_name()"], superseded_by=["T03"])]
     assert exact_names(ctx, task("T05", dep_ids=["T01"])) == ""
     assert "split_name()" in exact_names(ctx, task("T05", dep_ids=["T02"]))
+
+
+def _held(i, dep):
+    return task(i, "blocked", [dep], blocked_reason="dependency blocked")
+
+
+def test_release_follows_the_split():
+    tasks = [task("T02", "superseded", superseded_by=["T13", "T14", "T15"]), task("T13", "passed"),
+             task("T14", "passed"), task("T15", "blocked"), _held("T03", "T02"), _held("T04", "T03")]
+    assert sorted(orchestrator.release_dependants(tasks, "T15")) == ["T03", "T04"]
+    for t in tasks[-2:]:
+        assert t["status"] == "pending" and "blocked_reason" not in t
+
+
+def test_release_ignores_unrelated():
+    tasks = [task("T02", "superseded", superseded_by=["T15"]), task("T15", "blocked"), _held("T05", "T01")]
+    assert orchestrator.release_dependants(tasks, "T15") == []
+    assert tasks[2]["status"] == "blocked"
