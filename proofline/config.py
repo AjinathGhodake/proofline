@@ -93,7 +93,7 @@ DEFAULTS = {
                                     # pass this; under the ladder worker that escalates to the next rung. None = no cap
         "scout_steps": 8,           # agent worker: model turns a scout (read-only child loop on role fast) may take
         "scouts_per_attempt": 3,    # agent worker: scouts one task attempt may start; 0 = the scout action is not offered
-        "scout_first": False,       # reserved: start every attempt with a scout
+        "scout_first": False,       # agent/ladder worker: start every attempt with one scout whose brief opens the loop
         "agent_commands": ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
                            "python -m py_compile"],   # extra command prefixes the agent's `run` action may use
     },

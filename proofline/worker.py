@@ -409,9 +409,9 @@ def _run_task(ctx, t: dict, H) -> str:
     ctx.state["current_task"] = t["id"]
     ctx.save()
     ctx.ev.emit("task.start", task=t["id"], title=t["title"], reqs=t["req_ids"], files=t["files"] + t["new_files"])
-    H.pre_task(ctx, t)
     kws = keywords(t["title"] + " " + t["steps"])
     try:
+        H.pre_task(ctx, t)  # inside the try: a scout hook's deadline or budget stop is handled like any other
         if cfg.get("worker", "agent") in ("agent", "ladder"):
             if t.get("kind") == "remove" or not ctx.tc.get("test"):
                 t.setdefault("notes", []).append("pipeline worker used: " + (

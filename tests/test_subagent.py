@@ -111,3 +111,65 @@ def test_scout_answer_keeps_its_lines(loop_env):
     loop_env.script([scout(), answer("a.py:1  \n\n\n\nb.py:2")] + happy())
     run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
     assert loop_env.observations()[0] == "[scout answer]\na.py:1\n\nb.py:2"
+
+
+def _scout_first_env(env, on=True):
+    from proofline import worker  # noqa: F401
+    env.ctx.cfg["tasks"].update(worker="agent", scout_first=on)
+    env.ctx.state["hard_stop"] = far_future() + 3600
+    env.t["attempt_no"] = 0
+
+
+def test_scout_first_brief_reaches_the_opening(loop_env):
+    from proofline import worker
+    _scout_first_env(loop_env)
+    loop_env.script([answer("edit calc.py add subtract below add")] + happy())
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
+    assert [c["role"] for c in loop_env.calls[:2]] == ["fast", "edit"]
+    opening = loop_env.transcript()["messages"][1]["content"]
+    assert "WHAT A SCOUT FOUND" in opening and "edit calc.py add subtract below add" in opening
+    assert loop_env.t["scout_brief_attempt"] == 1 and loop_env.t["scout_tokens"] == 10
+    assert (loop_env.ctx.run_dir / "transcripts" / "T01-a1-scout0.json").exists()
+
+
+def test_scout_first_off_by_default(loop_env):
+    from proofline import worker
+    _scout_first_env(loop_env, on=False)
+    loop_env.script(happy())
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
+    assert loop_env.calls[0]["role"] == "edit" and not loop_env.events("agent.scout")
+    assert "scout_brief" not in loop_env.t and "WHAT A SCOUT FOUND" not in loop_env.transcript()["messages"][1]["content"]
+
+
+def test_scout_first_failure_leaves_no_brief_and_does_not_retry(loop_env):
+    from proofline import worker
+    _scout_first_env(loop_env)
+    loop_env.ctx.cfg["tasks"]["scout_steps"] = 1
+    loop_env.script([act(action="ls", dir=".")] + happy())
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
+    assert "scout_brief" not in loop_env.t and loop_env.t["scout_brief_attempt"] == 1 and loop_env.t["scout_tokens"] == 10
+    assert "WHAT A SCOUT FOUND" not in loop_env.transcript()["messages"][1]["content"]
+    loop_env.ctx.hooks.pre_task(loop_env.ctx, loop_env.t)  # same attempt: no second scout
+    assert len(loop_env.events("agent.scout")) == 1
+
+
+def test_scout_first_skips_removals_and_other_workers(loop_env):
+    _scout_first_env(loop_env)
+    loop_env.t["kind"] = "remove"
+    loop_env.ctx.hooks.pre_task(loop_env.ctx, loop_env.t)
+    loop_env.t["kind"] = "build"
+    loop_env.ctx.cfg["tasks"]["worker"] = "pipeline"
+    loop_env.ctx.hooks.pre_task(loop_env.ctx, loop_env.t)
+    assert not loop_env.calls and "scout_brief_attempt" not in loop_env.t
+
+
+def test_scout_first_budget_stop_blocks_the_task_not_the_run(loop_env):
+    from proofline import worker
+    from proofline.llm import BudgetExceeded
+    _scout_first_env(loop_env)
+
+    def boom(*a, **k):
+        raise BudgetExceeded("cap")
+    loop_env.ctx.llm.chat = boom
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "blocked"
+    assert not loop_env.events("hook.error")

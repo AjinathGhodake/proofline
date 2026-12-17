@@ -164,6 +164,11 @@ def run_tests_line(ctx, t: dict) -> str:
             "test or the docs (say why in done's summary): " + ", ".join(made) + "\n") if made else ""
 
 
+def scout_text(t: dict) -> str:
+    """The brief a pre-task scout found, for the opening message; "" when there is none."""
+    return f"\nWHAT A SCOUT FOUND (check before relying on it):\n{t['scout_brief']}\n" if t.get("scout_brief") else ""
+
+
 def opening_message(ctx, t: dict, test_file: str) -> str:
     from .orchestrator import clarifications
     from .repo import repo_map
@@ -188,6 +193,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
     guidance += clarifications(ctx)
     names = exact_names(ctx, t)
     guidance += ("\n" + names) if names else ""
+    guidance += scout_text(t)
     hist = t.get("history") or []
     history = ("\nEARLIER ATTEMPTS AT THIS TASK (do not repeat what failed):\n" + "\n".join(
         f"- attempt {h.get('attempt_no')}: models {', '.join(h.get('models') or [])}; {h.get('steps', 0)} steps; "
@@ -217,7 +223,7 @@ def opening_from_pack(ctx, t: dict, test_file: str, pack, why: str = "") -> str:
         new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                    if new else ""), test_file=test_file,
         test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=above, helpers=above,
-        docs=above, repo_map="(use ls and grep)", rules="", run_tests=run_tests_line(ctx, t), guidance="", history="", note_action=NOTE_ACTION,
+        docs=above, repo_map="(use ls and grep)", rules="", run_tests=run_tests_line(ctx, t), guidance=scout_text(t), history="", note_action=NOTE_ACTION,
         scout_action=scout_action(ctx), checks=checks_line(ctx, test_file))
     if why:
         text += "\n\nThe previous rung failed because: " + " ".join(str(why).split())[:300] + "\n"

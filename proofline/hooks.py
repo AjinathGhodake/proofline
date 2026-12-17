@@ -9,6 +9,8 @@ import re
 import subprocess
 from typing import TYPE_CHECKING, Callable
 
+from .llm import BudgetExceeded, DeadlineHit
+
 if TYPE_CHECKING:
     from .agent_tools import Action, Observation
 
@@ -35,6 +37,36 @@ def budget_hint(ctx, t, a, obs, st):
                            obs.ok, obs.header)
 
 
+SCOUT_Q = ("List the files, functions and line ranges this task must change or add, the exact names and signatures it must use, "
+           "and the nearest existing test to copy. Task: {title}. Steps: {steps}")
+BRIEF_MAX = 1500
+
+
+def scout_first(ctx, t):
+    """Opt-in (tasks.scout_first): one read-only scout before the loop, once per attempt; its answer becomes
+    t["scout_brief"] for the opening message. A failed scout leaves no brief and does not retry in this attempt."""
+    cfg = ctx.cfg["tasks"]
+    if not cfg.get("scout_first") or cfg.get("worker", "agent") not in ("agent", "ladder"):
+        return
+    if t.get("kind") == "remove" or not ctx.tc.get("test"):  # the pipeline worker runs these, not the loop
+        return
+    n = t.get("attempt_no", 1)
+    if t.get("scout_brief_attempt") == n:
+        return
+    from .agent_tools import Toolbox
+    from .subagent import run_scout
+    from .worker import guess_test_file
+    t["scout_brief_attempt"] = n
+    t.pop("scout_brief", None)  # an earlier attempt's brief is stale
+    tb = Toolbox(ctx, t, ctx.git.head(), guess_test_file(ctx, t, t["files"]))
+    obs, tokens = run_scout(ctx, t, tb, SCOUT_Q.format(title=t.get("title", ""), steps=t.get("steps", "")), f"{t['id']}-a{n}-scout0")
+    t["scout_tokens"] = int(t.get("scout_tokens") or 0) + tokens
+    if obs.ok:
+        brief = obs.text.partition("\n")[2][:BRIEF_MAX].strip()  # the text after the "[scout answer]" header
+        if brief:
+            t["scout_brief"] = brief
+
+
 def wander_guard(ctx, t, a, obs, st):
     """Once per attempt: half the steps gone and only the test file touched, so stop exploring."""
     if st.get("wander_warned") or not st.get("max_steps") or int(st.get("step", 0)) < int(st["max_steps"]) // 2:
@@ -54,6 +86,7 @@ class Hooks:
         if builtins:  # the shared empty registry for stubs skips them, so it stays inert
             self.add("post_action", wander_guard)
             self.add("post_action", budget_hint)
+            self.add("pre_task", scout_first)
         # entries with an unknown event or no cmd are skipped silently: nothing to emit to yet
         self.shell = [h for h in (cfg.get("hooks") or []) if isinstance(h, dict) and h.get("event") in EVENTS and h.get("cmd")]
 
@@ -61,10 +94,13 @@ class Hooks:
         self.fns[event].append(fn)
 
     def _try(self, ctx, event: str, fn, *args):
-        """One built-in; if it raises it is reported and None comes back."""
+        """One built-in; if it raises it is reported and None comes back. A pre_task built-in may spend model calls,
+        so the run-level stops (deadline, spending cap) pass through to run_task, which handles them."""
         try:
             return fn(ctx, *args)
         except Exception as e:
+            if event == "pre_task" and isinstance(e, (DeadlineHit, BudgetExceeded)):
+                raise
             _err(ctx, event, getattr(fn, "__name__", "builtin"), f"{type(e).__name__}: {e}")
 
     def _call(self, ctx, event: str, *args):
