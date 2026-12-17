@@ -314,3 +314,102 @@
 - [ ] **Step 1:** Make both edits.
 - [ ] **Step 2: Run** `python -c "import yaml; yaml.safe_load(open('factory.ladder.example.yaml'))"` and `pytest tests -q`. Expected: no error, and all tests pass.
 - [ ] **Step 3: Commit** with the message `Document scouts, hooks and repo memory settings`.
+
+---
+
+## Addendum: fixes for the other run c blockers (added 2026-12-17, Aj: "yes")
+
+Build order: **Task 8, Task 9, Task 10, then Tasks 1–7.** None of these three depends on Tasks 1–7.
+
+Extra global constraints for these three tasks:
+- Tests in the repo before the run (not in any task's `tests_created`) stay locked, exactly as today.
+- A human priority answer always overrides the budget.
+- `spec.must_share` defaults to 0.4. 0 turns the budget off.
+
+### Task 8: Releasing a retried task also frees dependants of the task it was split from
+
+**Files:**
+- Modify: `proofline/orchestrator.py`, `release_dependants` (line 57).
+- Test: `tests/test_dependency_hold.py`
+
+**Interfaces:**
+- Produces: `release_dependants(tasks, tid) -> list[str]`, with the same signature. A task now counts as depending on `tid` when its `dep_ids` contain `tid` or any task whose `superseded_by` contains `tid`, recursively up the split chain.
+
+- [ ] **Step 1: Write the failing test** `test_release_follows_the_split`.
+  - Tasks:
+    - T02 `superseded`, with `superseded_by: ["T13","T14","T15"]`.
+    - T13 and T14 `passed`.
+    - T15 `blocked`.
+    - T03 `blocked`, with `blocked_reason: "dependency blocked"` and `dep_ids: ["T02"]`.
+    - T04 the same, with `dep_ids: ["T03"]`.
+  - `release_dependants(tasks, "T15")` returns `["T03", "T04"]` in any order, and both tasks are `pending` with no `blocked_reason`.
+  - Also add `test_release_ignores_unrelated`: T05 with `dep_ids: ["T01"]` stays blocked.
+- [ ] **Step 2: Run** `pytest tests/test_dependency_hold.py -q -k release`. Expected: FAIL (T03 not freed).
+- [ ] **Step 3: Implement.**
+  - Build the alias set for `cur`: `{cur}` plus every task whose `superseded_by` holds an alias, repeated until nothing new is added.
+  - Match `dep_ids` against that set.
+- [ ] **Step 4: Run** `pytest tests -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with the message `A human retry of a split piece frees the tasks that waited on the original`.
+
+### Task 9: A task may correct a test an earlier task of this run wrote
+
+**Files:**
+- Modify: `proofline/agent_tools.py`. In `_gate_write` (around line 495), also allow `p in run_made_tests(self.ctx, self.t)`.
+- Modify: `proofline/agent.py`. In `check_gates` (around line 45), add `run_made_tests(ctx, t)` to `allow`. Record the edited ones in `t["updated_run_tests"]` (paths with status `M`, found the same way as `updated_existing_tests`).
+- Modify: `proofline/gates.py`. Add `run_made_tests(ctx, t) -> list[str]`: the sorted union of `tests_created` over tasks other than `t` whose status is in `DONE_STATES`, in `ctx.state["tasks"]`.
+- Modify: `proofline/agent_context.py` (`opening_message`) and `proofline/prompts/agent.md`. Add a `$run_tests` line under RULES, filled only when the list is non-empty:
+
+  `- These tests were written by earlier tasks of this run and may be corrected if they contradict an older test or the docs (say why in done's summary): <paths>`
+- Modify: `proofline/report.py`. List `updated_run_tests` next to `updated_existing_tests`, wherever the latter is shown. If it is shown nowhere, add it to the task's notes line.
+- Test: `tests/test_agent_tools.py`, `tests/test_agent_loop.py`
+
+**Interfaces:**
+- Produces:
+  - `gates.run_made_tests(ctx, t) -> list[str]`
+  - `t["updated_run_tests"]: list[str]`
+
+- [ ] **Step 1: Write the failing tests.**
+  - `test_write_allows_a_test_made_earlier_this_run`: the state has T16 `passed` with `tests_created: ["tests/test_t16.py"]`, and a Toolbox for T17 can `edit` that file.
+  - `test_write_still_refuses_a_preexisting_test`: `tests/test_calc.py` is refused, and the message still contains `existing test file`.
+  - `test_run_made_test_edit_passes_the_gates`:
+    - In `loop_env`, add a passed task T00 to state with `tests_created: ["tests/test_calc.py"]`.
+    - The script edits `tests/test_calc.py` (adds an assert), then follows `happy()`.
+    - The result is `"passed"`, and `t["updated_run_tests"] == ["tests/test_calc.py"]`.
+  - `test_run_made_tests_excludes_own_and_unfinished`: the task's own `tests_created` and those of `blocked` tasks are not listed.
+- [ ] **Step 2: Run** `pytest tests/test_agent_tools.py tests/test_agent_loop.py -q -k "run_made or earlier_this_run or preexisting"`. Expected: FAIL.
+- [ ] **Step 3: Implement** the changes in the Files list.
+- [ ] **Step 4: Run** `pytest tests -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with the message `A later task may correct a test an earlier task of this run wrote; tests from before the run stay locked`.
+
+### Task 10: Priority budget: at most 40% must
+
+**Files:**
+- Modify: `proofline/prompts/spec.md`. In the priority rule, add: `At most $must_share_pct% of the requirements may be "must": rank them and keep "must" for the ones the problem statement cannot do without.`
+- Modify: `proofline/spec.py`. In `make_requirements`, pass `must_share_pct`. Add `enforce_must_budget(ctx, reqs: list[dict], share: float) -> list[dict]`.
+- Create: `proofline/prompts/rank_must.md`
+- Modify: `proofline/config.py`. Add DEFAULTS `"spec": {"must_share": 0.4}`, or merge into an existing `spec` section if there is one.
+- Modify: `proofline/orchestrator.py`. In `phase_spec`, right after `make_requirements` and before the `requirements.v1.md` write, set `res["requirements"] = enforce_must_budget(ctx, res["requirements"], share)`.
+- Test: `tests/test_units.py` or new `tests/test_must_budget.py`
+
+**Interfaces:**
+- Produces: `enforce_must_budget(ctx, reqs, share) -> list[dict]`, which mutates and returns `reqs`.
+  - **Under budget, or `share <= 0`:** no change and no LLM call.
+  - **Over budget** (`must_count > max(1, floor(share * len(reqs)))`): one `ask_json(ctx, "plan", prompt("rank_must", ...), validate, "rank_must", tries=1)` call returns `{"order": ["R3","R1",...]}`, most important first.
+    - The first `max(1, floor(share * n))` ids in the order stay `must`.
+    - Every other must becomes `should`, with `why` prefixed `"(was must; over the must budget) "`, cut to 200 characters.
+    - Ids missing from the order are demoted after the listed ones.
+  - **On `Invalid` or any LLM error:** keep the first N musts in spec order, and emit `spec.must_budget` with `fallback=True`.
+  - It always emits `spec.must_budget` (`before`, `after`, `demoted` ids) when it changes anything.
+
+- [ ] **Step 1: Write the failing tests.**
+  - `test_under_budget_no_call`: 2 must of 10 makes no LLM call and leaves the list unchanged.
+  - `test_over_budget_keeps_ranked_top`:
+    - 13 must of 14; a fake LLM returns `{"order": ["R5","R2","R9","R1","R3",...]}`.
+    - With `share=0.4`, `floor(5.6)=5` must: R5, R2, R9, R1 and R3. The others are `should`, and their `why` starts with `(was must`.
+  - `test_over_budget_llm_fails_falls_back_to_spec_order`: the fake raises `Invalid`, and the first 5 musts in list order stay must.
+  - `test_share_zero_is_off`.
+  - `test_human_answer_still_overrides`: after `enforce_must_budget`, `apply_priority_answer(reqs, "R7 must")` sets R7 to must.
+- [ ] **Step 2: Run** `pytest tests/test_must_budget.py -q`. Expected: FAIL.
+- [ ] **Step 3: Implement** the changes in the Files list. `rank_must.md` lists only the must requirements (`id: text — why`) plus the brief's first 1500 characters, and asks for `{"order": [...]}` with every listed id once.
+- [ ] **Step 4: Run** `pytest tests -q`. Expected: all pass.
+- [ ] **Step 5: Commit** with the message `Spec keeps at most 40% must: one weak ranking call demotes the rest to should`.
