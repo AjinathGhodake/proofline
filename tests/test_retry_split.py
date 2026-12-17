@@ -147,3 +147,11 @@ def test_blocked_sub_task_is_not_retried_or_split_again(orch_ctx, fake_planner):
     assert not requeue_blocked(orch_ctx)
     assert all(s["status"] == "blocked" for s in subs)
     assert not any(k in ("task.retry", "task.split") and d["task"] != "T01" for k, d in orch_ctx.events)
+
+
+def test_split_prompt_carries_the_parents_names(orch_ctx, fake_planner):
+    t = put(orch_ctx, blocked_task(consumes=["load_rows() in db.py"], produces=["subtract(a, b) in calc.py"]))
+    split_task(orch_ctx, t)
+    p = fake_planner.last_prompt
+    assert "Original consumes: load_rows() in db.py" in p and "Original produces: subtract(a, b) in calc.py" in p
+    assert "exactly the original names" in p

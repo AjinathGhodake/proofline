@@ -510,7 +510,7 @@ _KIND_WORDS = {"function", "endpoint", "component", "type", "table", "hook", "cl
 def _interfaces_missing(ctx, t: dict, commit: str):
     """Non-blocking: log the produced names that appear nowhere in the task's commit. Never fails the task."""
     try:
-        text = ctx.git("show", "--format=", "-U0", commit, check=False)
+        text = ctx.git("show", "--format=", "-U0", commit, check=False)[:2_000_000]
         missing = []
         for entry in t["produces"]:
             toks = [w for w in re.findall(r"[\w/.\-]+", entry) if w.strip("./-") and w.lower() not in _KIND_WORDS]
@@ -519,7 +519,7 @@ def _interfaces_missing(ctx, t: dict, commit: str):
         if missing:
             ctx.ev.emit("interfaces.missing", task=t["id"], names=missing)
     except Exception:
-        pass
+        pass  # deliberate: this is a log-only check and must never fail or slow a passed task
 
 
 def _finish(ctx, t, status, note="", commit=None):

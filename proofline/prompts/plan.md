@@ -22,7 +22,7 @@ Rules:
 - Never plan to replace an existing page or section, only to add to it.
 - Put the business rules and formulas from the docs that a task needs into its "steps" (name each one), so whoever builds it cannot miss them.
 - Set "core": true on the one to three tasks that hold the central algorithm or the safety and money rules; a stronger model builds those.
-- "produces": up to 6 names this task adds that later tasks will use (a function with its signature, an endpoint with method and path, a component with its props, a hook, a type), each as one short line; "consumes": the names it uses that an earlier task or the codebase provides. Take the names from the DESIGN when it lists them, and use the same spelling in both lists. A task that needs a name must depend on the task that produces it.
+- "produces": up to 6 names this task adds that later tasks will use (a function with its signature, an endpoint with method and path, a component with its props, a hook, a type), each one short line (under 100 characters); "consumes": the names it uses that an earlier task or the codebase provides. Take the names from the DESIGN when it lists them, and use the same spelling in both lists. A task that needs a name must depend on the task that produces it.
 - Order tasks so a task only depends on earlier ones ("depends_on" lists earlier task numbers). At most $max_tasks tasks.
 
 Reply with ONLY this JSON, nothing else:

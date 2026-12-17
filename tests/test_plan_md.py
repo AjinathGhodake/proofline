@@ -135,3 +135,9 @@ def test_plan_md_written_next_to_tasks_json(ctx):
     orchestrator._save_tasks(ctx, tasks)
     assert (ctx.run_dir / "spec" / "tasks.json").is_file()
     assert "### T01 [MUST]" in (ctx.run_dir / "spec" / "plan.md").read_text()
+
+
+def test_plan_md_falls_back_to_requirement_priority():
+    reqs = [{"id": "R1", "text": "t", "priority": "must"}]
+    md = plan_md([{"id": "T01", "title": "J", "req_ids": ["R1"]}], reqs)
+    assert "### T01 [MUST]" in md

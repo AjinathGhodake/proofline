@@ -553,6 +553,11 @@ def split_task(ctx, t: dict, guidance: str = "", proposal: list[dict] | None = N
              f"Original steps: {t.get('steps', '')}",
              f"Original files: {', '.join(list(t.get('files') or []) + list(t.get('new_files') or [])) or '(none)'}",
              f"Last attempt: {json.dumps(last, default=str)[:1200]}"]
+    if t.get("consumes") or t.get("produces"):
+        lines += [f"Original consumes: {'; '.join(t.get('consumes') or []) or '(none)'}",
+                  f"Original produces: {'; '.join(t.get('produces') or []) or '(none)'}",
+                  "Other tasks rely on these names: the sub-tasks together must produce exactly the original names, "
+                  "and each sub-task lists what it consumes and produces."]
     if guidance:
         lines.append(f"Guidance: {guidance}")
     if proposal:

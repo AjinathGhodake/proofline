@@ -263,7 +263,7 @@ def plan_md(tasks: list[dict], reqs: list[dict]) -> str:
     """The plan for people to read: one section per task, with the names it consumes and produces."""
     lines = ["# Plan", ""]
     for i, t in enumerate(tasks, 1):
-        tag = norm_priority(t.get("priority")).upper()
+        tag = (norm_priority(t["priority"]) if t.get("priority") else task_priority(t, reqs)).upper()
         promo = f" (promoted from {t['promoted_from']})" if t.get("promoted_from") else ""
         lines.append(f"### {t.get('id') or f'T{i:02d}'} [{tag}]{promo} {t.get('title', '')}")
         deps = t.get("dep_ids") or t.get("deps") or []
