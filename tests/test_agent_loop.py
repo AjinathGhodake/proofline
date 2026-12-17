@@ -726,8 +726,8 @@ def test_find_text_search(loop_env):
 def test_find_unknown_name(loop_env):
     _find_env(loop_env)
     obs = _tool(loop_env, action="find", name="generateTankPlans")
-    assert obs.text.startswith("no definition of generateTankPlans") and "generateTankPlan" in obs.text
-    assert _tool(loop_env, action="find", name="zzzqqq").text.startswith("no definition of zzzqqq")
+    assert obs.text.startswith("no indexed function/class named generateTankPlans") and "generateTankPlan" in obs.text
+    assert _tool(loop_env, action="find", name="zzzqqq").text.startswith("no indexed function/class named zzzqqq")
 
 
 def test_find_without_index(loop_env):
@@ -775,7 +775,7 @@ def test_find_skips_env_files(loop_env):
     text = _tool(loop_env, action="find", text="safe plan revenue safePlanRevenue hello").text
     assert ".env" not in text
     obs = _tool(loop_env, action="find", name="hello")
-    assert ".env" not in obs.text and obs.text.startswith("no definition of hello")
+    assert ".env" not in obs.text and obs.text.startswith("no indexed function/class named hello")
     (loop_env.repo / ".env.ts").write_text("export function leaked() {\n  return 1;\n}\n")
     _tool(loop_env, action="ls", dir=".")
     loop_env._tb.changed.append(".env.ts")
@@ -789,6 +789,73 @@ def test_symbol_read_numbers_lines_like_the_parser(loop_env):
     assert found == "a.ts:3-5 function odd"
     out = _tool(loop_env, action="read", path="a.ts", symbol="odd").text.splitlines()
     assert out[0] == "[read a.ts 3-5 of 5]" and out[1].endswith("export function odd() {") and out[3].endswith("}")
+
+
+def test_find_falls_back_to_a_text_scan_for_unindexed_definitions(loop_env):
+    src = ("export class Svc {\n  run() {\n    return 1;\n  }\n}\n"
+           "export default {\n  computeTotal: (a: number) => a,\n}\n"
+           "const pick = <T>(x: T) => x;\n")
+    _find_env(loop_env, {"a.ts": src, "b.ts": "export const x = 1;\n", ".env.ts": "const computeTotal = (a) => a;\n"})
+    obs = _tool(loop_env, action="find", name="computeTotal")
+    assert obs.text.startswith("no indexed function/class named computeTotal; text matches:")
+    assert "a.ts:7: computeTotal: (a: number) => a," in obs.text and ".env" not in obs.text
+    assert "a.ts:9:" in _tool(loop_env, action="find", name="pick").text
+    assert "closest names" not in obs.text
+
+
+def test_find_caps_rows_and_names_what_it_used(loop_env):
+    files = {f"m{i}.ts": "export function same() {\n  return 1;\n}\n" for i in range(13)}
+    _find_env(loop_env, files)
+    obs = _tool(loop_env, action="find", name="same")
+    assert len([l for l in obs.text.splitlines() if " function same" in l]) == 10 and obs.text.endswith("(+3 more)")
+    both = _tool(loop_env, action="find", name="same", text="whatever words")
+    assert "used \"name\"" in both.text.splitlines()[0] and "m0.ts:1-3 function same" in both.text
+
+
+def test_find_and_read_forgive_field_name_slips(loop_env):
+    _find_env(loop_env)
+    for n in ("Planner.generateTankPlan", "generateTankPlan()", "this.generateTankPlan()"):
+        assert _tool(loop_env, action="find", name=n).text.splitlines()[-1] == "a.ts:1-3 function generateTankPlan"
+    assert "[read a.ts 5-7 of 7]" in _tool(loop_env, action="read", path="a.ts", name="total").text
+    obs = _tool(loop_env, action="read", symbol="total")
+    assert not obs.ok and "use find to get the path" in obs.text
+
+
+def test_read_symbol_on_unparsed_files_says_to_read_by_lines(loop_env):
+    big = "export function huge() {\n" + "  x;\n" * 60_000 + "}\n"
+    _find_env(loop_env, {"a.ts": TS_SRC, "big.ts": big, "notes.md": "# total\n"})
+    for p in ("big.ts", "notes.md"):
+        obs = _tool(loop_env, action="read", path=p, symbol="total")
+        assert "symbols are not indexed for this file; read by start/end or grep" in obs.text and "use find" not in obs.text
+    assert "use find" in _tool(loop_env, action="read", path="a.ts", symbol="nope").text
+
+
+def test_find_text_search_splits_camel_case(loop_env):
+    _find_env(loop_env, {"a.ts": TS_SRC, "b.ts": "export function safePlanRevenue() {\n  return 1;\n}\n"})
+    obs = _tool(loop_env, action="find", text="planRevenue")
+    assert "b.ts: safePlanRevenue" in obs.text
+
+
+def test_find_closest_names_skip_env_files(loop_env):
+    _find_env(loop_env, {"a.ts": TS_SRC, ".env.ts": "export function secretPlanner() {\n  return 1;\n}\n"})
+    obs = _tool(loop_env, action="find", name="secretPlaner")
+    assert "secretPlanner" not in obs.text and ".env" not in obs.text
+
+
+def test_check_crash_and_no_baseline_say_what_to_do_next(loop_env):
+    ctx = loop_env.ctx
+    ctx.tc["typecheck"] = "echo boom; exit 3"
+    assert "the gate does not count type errors when the check crashes; go on with the test action" in _check(loop_env).text
+    (loop_env.repo / "types.txt").write_text("src/b.ts(2,5): error TS2: new one\n")
+    ctx.tc["typecheck"] = "cat types.txt; exit 2"
+    ctx.state.pop("type_baseline", None)
+    assert "go on with the test action" in _check(loop_env).text
+
+
+def test_opening_tells_the_model_to_find_before_grep(loop_env):
+    from proofline.agent_context import opening_message
+    text = opening_message(loop_env.ctx, loop_env.t, "tests/test_sub.py")
+    assert "Use it before grep" in text and "indexed when this task started" in text
 
 
 def test_find_batches():

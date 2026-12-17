@@ -14,6 +14,7 @@ from pathlib import Path
 from . import gates, notes
 from .index import MAX_BYTES, Symbol, _parse_symbols, _terms
 from .protocol import ParseError, extract_json, fuzzy_replace, safe_rel, strip_think
+from .repo import SYMBOLS
 from .toolchain import is_test_path
 from .util import trim_output
 from .worker import _green, env_hint, phantom_imports
@@ -208,6 +209,13 @@ def _clip_find(text: str, cap: int = 1500) -> str:
     return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0]
 
 
+def _find_rows(rows: list[str], most: int = 10) -> str:
+    """At most `most` rows within the find cap, with "(+N more)" for the rows left out."""
+    shown = _clip_find("\n".join(rows[:most]))
+    n = len(rows) - len(shown.splitlines())
+    return shown + (f"\n(+{n} more)" if n > 0 else "")
+
+
 def _squash(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
@@ -304,6 +312,10 @@ class Toolbox:
 
     # -- read-only tools
     def _read(self, args: dict) -> Observation:
+        if not args.get("symbol") and args.get("name"):  # a common slip: the field find uses
+            args = {**args, "symbol": args["name"]}
+        if args.get("symbol") and not args.get("path"):
+            return self._bad(f"read by symbol needs \"path\": use find to get the path of {args['symbol']}")
         p, err = self._path(args)
         if err:
             return err
@@ -320,6 +332,8 @@ class Toolbox:
         lines = text.splitlines() if not args.get("symbol") else text.split("\n")[:len(text.split("\n")) - text.endswith("\n")]
         if args.get("symbol"):
             sym = str(args["symbol"])
+            if f.suffix.lower() not in SYMBOLS or f.stat().st_size > MAX_BYTES:
+                return self._bad(f"{p}: symbols are not indexed for this file; read by start/end or grep")
             defs = [s for s in self._live_symbols(p) if s.name == sym]
             if not defs:
                 return self._bad(f"no definition of {sym} in {p}; use find to locate it")
@@ -368,23 +382,46 @@ class Toolbox:
         changed = [c for c in self.changed if not self._env_why(c)]
         mine = [c for c in changed if c not in idx.files]  # files this run created are not in the index
         if name:
+            used = "[used \"name\"; \"text\" was ignored]\n" if text else ""
+            name = re.sub(r"\(.*$", "", name).strip().split(".")[-1].strip() or name  # Foo.bar, bar() -> bar
             paths = sorted({f for f, _s in idx.definitions(name) if not self._env_why(f)} | set(changed))
             rows = [f"{f}:{s.start}-{s.end} {s.kind} {s.name}" for f in paths
                     for s in self._live_symbols(f) if s.name == name]
             if rows:
-                return Observation(_clip_find("\n".join(rows[:10])))
+                return Observation(used + _find_rows(rows))
+            hits = self._text_defs(idx, name, changed)
+            if hits:
+                return Observation(f"{used}no indexed function/class named {name}; text matches:\n" + _find_rows(hits))
             names = {s.name for f in idx.files if not self._env_why(f) for s in idx.symbols(f)}
             for f in mine:
                 names |= {s.name for s in self._live_symbols(f)}
             close = difflib.get_close_matches(name, sorted(names), n=3, cutoff=0.6)
-            return Observation(f"no definition of {name}" + (f"; closest names: {', '.join(close)}" if close else ""))
-        terms = {t.lower() for t in re.findall(r"[A-Za-z0-9]+", text)}
+            return Observation(f"{used}no indexed function/class named {name}"
+                               + (f"; closest names: {', '.join(close)}" if close else ""))
+        terms = {t for tok in re.findall(r"[A-Za-z0-9_]+", text) for t in _terms(tok)}
         out = []
         for f in [f for f, _score in idx.search(text, 15) if not self._env_why(f)][:5]:
             ranked = sorted(self._live_symbols(f), key=lambda s: -len(terms & set(_terms(s.name))))
             hit = [f"{s.name} ({s.start}-{s.end})" for s in ranked if terms & set(_terms(s.name))][:3]
             out.append(f"{f}: {', '.join(hit) or '(no matching symbol)'}")
         return Observation(_clip_find("\n".join(out)) if out else f"nothing in the index matches {text!r}; try grep")
+
+    def _text_defs(self, idx, name: str, changed: list[str]) -> list[str]:
+        """path:line rows where `name` looks defined or assigned (name( name: name= name<) in indexed and changed
+        files: what the regex index misses, e.g. object-literal methods or generic arrow functions."""
+        rx = re.compile(r"\b" + re.escape(name) + r"\s*[(:=<]")
+        files = sorted({f for f, e in idx.files.items() if name in e["ids"] or len(e["ids"]) >= 3000 or len(name) < 3}
+                       | set(changed))
+        rows = []
+        for f in files:
+            if self._env_why(f):
+                continue
+            try:
+                text = (Path(self.ctx.root) / f).read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                continue
+            rows += [f"{f}:{n}: {ln.strip()[:150]}" for n, ln in enumerate(text.splitlines(), 1) if rx.search(ln)]
+        return rows
 
     def _grep(self, args: dict) -> Observation:
         pat = str(args.get("pattern") or "")
@@ -577,12 +614,13 @@ class Toolbox:
         r, errs = gates.run_typecheck(self.ctx)
         if r.code != 0 and not errs:
             tail = " ".join(r.out[-300:].split())
-            return Observation(f"type check crashed (exit {r.code}, no type errors parsed): {tail}", ok=False)
+            return Observation(f"type check crashed (exit {r.code}, no type errors parsed); the gate does not count type "
+                               f"errors when the check crashes; go on with the test action. Output: {tail}", ok=False)
         before = self.ctx.state.get("type_baseline")
         if before is None:  # the gate does not judge type errors without a baseline, so neither does check
             n = sum(len(v) for v in errs.values())
             return Observation(f"type check ran but no baseline was recorded, so the gate does not judge type errors; "
-                               f"{n} errors found (not counted)")
+                               f"{n} errors found (not counted); go on with the test action")
         new = gates.new_from(errs, before)
         if not new:
             return Observation(f"type check passed ({cmd})")
