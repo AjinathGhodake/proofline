@@ -1,0 +1,51 @@
+"""Repo memory across runs: run notes used at least twice are promoted into `<memory.dir>/<key>/notes.md`, and later
+runs on the same repo read them back. It is a notes dir like a run's, so it reuses notes.py. Never breaks a run."""
+from __future__ import annotations
+
+from pathlib import Path
+
+from . import notes
+
+
+def path(cfg) -> Path | None:
+    m = cfg.get("memory") or {}
+    if not m.get("enabled"):
+        return None
+    key = m.get("key") or (Path(cfg["run"]["repo"]).resolve().name if (cfg.get("run") or {}).get("repo") else "")
+    if not key or not m.get("dir"):
+        return None
+    return Path(m["dir"]).expanduser() / str(key)
+
+
+def load(cfg) -> str:
+    p = path(cfg)
+    if p is None:
+        return ""
+    try:
+        return notes.read(p, int(cfg["memory"].get("tokens", 800)))
+    except OSError:
+        return ""
+
+
+def block(cfg) -> str:
+    """The text for a prompt: the lessons under their header, or '' when there are none."""
+    text = load(cfg)
+    return f"PROJECT MEMORY (lessons from earlier runs on this repo):\n{text}\n\n" if text else ""
+
+
+def promote(cfg, run_dir) -> int:
+    """Copy the run's notes with a use count >= promote_min into repo memory (a repeat raises the count by one, so
+    promoting twice never duplicates a line), then prune it. Returns how many notes were promoted."""
+    p = path(cfg)
+    if p is None:
+        return 0
+    m = cfg["memory"]
+    try:
+        picked = [t for n, t in notes._load(run_dir) if n >= int(m.get("promote_min", 2))]
+        for t in picked:
+            notes.add(p, t)
+        if picked:
+            notes.prune(p, int(m.get("keep", 60)))
+        return len(picked)
+    except OSError:
+        return 0

@@ -22,7 +22,7 @@ from .llm import LLM
 from .protocol import extract_json
 from .index import Index, build as build_index
 from .repo import Git, list_files, repo_map
-from . import browser, floor, messages
+from . import browser, floor, memory, messages
 from .report import write_handover, write_pack
 from .spec import (QUESTION_PREFIX, apply_priority_answer, diff_requirements, enforce_must_budget, make_requirements, norm_priority, plan_md,
                    plan_tasks, priority_clauses, render_reqs, requirements_md, split_questions,
@@ -1135,6 +1135,10 @@ def phase_final(ctx: Ctx, watcher):
 def phase_report(ctx: Ctx, watcher=None):
     st = ctx.state
     st["finished_at"] = time.time()
+    try:
+        ctx.ev.emit("memory.promoted", count=memory.promote(ctx.cfg, ctx.run_dir))
+    except Exception as e:  # repo memory never costs the report
+        ctx.ev.emit("memory.error", error=str(e)[:200])
     done = sum(1 for t in st["tasks"] if t["status"] in DONE_STATES)
     ctx.ev.emit("run.finished", tasks_done=done, tasks=len([t for t in st["tasks"] if t["status"] not in ("superseded", "skipped")]),
                 crs_applied=sum(1 for c in st["crs"] if c.get("status") == "applied"))

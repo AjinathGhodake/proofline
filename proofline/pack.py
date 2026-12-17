@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import NamedTuple
 
-from . import notes
+from . import memory, notes
 from .agent_context import _read, design_text, exact_names, nearest_test, project_docs
 from .repo import file_context, keywords
 from .toolchain import is_test_path
@@ -41,7 +41,8 @@ def _prefix(ctx, budget_tokens: int) -> str:
         docs = docs[:cap] + "\n[cut: read the files for the rest]"
     run_dir = getattr(ctx, "run_dir", None)
     lessons = notes.read(run_dir, min(NOTES_TOKENS, budget_tokens // 8)) if run_dir else ""
-    text = f"PROJECT DOCS:\n{docs}\n\nRUN NOTES (lessons from earlier tasks in this run):\n{lessons or '(none yet)'}\n\n"
+    mem = memory.block(getattr(ctx, "cfg", None) or {})
+    text = f"PROJECT DOCS:\n{docs}\n\n{mem}RUN NOTES (lessons from earlier tasks in this run):\n{lessons or '(none yet)'}\n\n"
     text = text[:budget_tokens * 2]  # never more than half the budget; the rule depends on the budget only
     design = design_text(ctx)[:budget_tokens]  # a quarter of the budget in characters; prepended after the cut so the run notes survive
     return (f"DESIGN (shared by every task; use these exact names):\n{design}\n" if design else "") + text

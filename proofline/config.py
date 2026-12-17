@@ -43,6 +43,14 @@ DEFAULTS = {
         "max_strong_calls": None,   # ... or once this many calls went to models listed in roles.strong; None = no cap
         "prices": {},               # {"endpoint/model": {in, out, cache_read}} USD per 1M tokens, for endpoints that report no cost
     },
+    "memory": {
+        "enabled": True,            # promote run notes used 2+ times into a per-repo file, read back by later runs
+        "dir": "~/.proofline/memory",
+        "key": None,                # default: the repo directory name
+        "tokens": 800,              # cap on what a run reads back
+        "promote_min": 2,
+        "keep": 60,
+    },
     "exec": {
         "mode": "host",             # host | docker
         "image": None,              # docker mode image, e.g. python:3.12 or node:24

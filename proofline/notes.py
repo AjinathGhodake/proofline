@@ -52,3 +52,13 @@ def read(run_dir, cap_tokens: int = 1500) -> str:
     while rows and size() > cap_tokens:
         rows.remove(min(rows, key=lambda r: (r[0], r[1])))
     return "\n".join(f"- {r[2]}" for r in rows)
+
+
+def prune(run_dir, keep: int) -> None:
+    """Keep the `keep` most-used notes, in their original order. Ties go the way `read` evicts them: the oldest first."""
+    rows = _load(run_dir)
+    if len(rows) <= keep:
+        return
+    ranked = sorted(range(len(rows)), key=lambda i: (rows[i][0], i), reverse=True)[:max(0, keep)]
+    kept = [rows[i] for i in sorted(ranked)]
+    (Path(run_dir) / "notes.md").write_text("".join(f"- [{n}] {t}\n" for n, t in kept), encoding="utf-8")

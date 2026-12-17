@@ -5,7 +5,7 @@ import json
 import re
 from pathlib import Path
 
-from . import gates
+from . import gates, memory
 from .spec import prompt
 from .toolchain import is_test_path, test_one_cmd
 
@@ -206,7 +206,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                   new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                              if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
-                  helpers=help_txt, docs=(f"{design}\n" if design else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules, run_tests=run_tests_line(ctx, t),
+                  helpers=help_txt, docs=memory.block(getattr(ctx, "cfg", None) or {}) + (f"{design}\n" if design else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules, run_tests=run_tests_line(ctx, t),
                   guidance=guidance, history=history, note_action="", scout_action=scout_action(ctx), checks=checks_line(ctx, test_file))
 
 
