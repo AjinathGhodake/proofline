@@ -29,6 +29,7 @@ import sys, yaml
 src, dst, rundir = sys.argv[1:4]
 cfg = yaml.safe_load(open(src))
 cfg.setdefault("run", {})["run_dir"] = rundir
+cfg["memory"] = {"enabled": False}  # a bench run must not read or write the repo memory of real runs
 yaml.safe_dump(cfg, open(dst, "w"), sort_keys=False)
 PYEOF
 

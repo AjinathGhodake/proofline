@@ -2,16 +2,23 @@
 runs on the same repo read them back. It is a notes dir like a run's, so it reuses notes.py. Never breaks a run."""
 from __future__ import annotations
 
+import hashlib
 from pathlib import Path
 
 from . import notes
+
+
+def default_key(repo) -> str:
+    """`<dirname>-<8 hex>`: the hash of the resolved path keeps two repos with the same folder name apart."""
+    p = Path(repo).resolve()
+    return f"{p.name}-{hashlib.sha1(str(p).encode()).hexdigest()[:8]}"
 
 
 def path(cfg) -> Path | None:
     m = cfg.get("memory") or {}
     if not m.get("enabled"):
         return None
-    key = m.get("key") or (Path(cfg["run"]["repo"]).resolve().name if (cfg.get("run") or {}).get("repo") else "")
+    key = m.get("key") or (default_key(cfg["run"]["repo"]) if (cfg.get("run") or {}).get("repo") else "")
     if not key or not m.get("dir"):
         return None
     return Path(m["dir"]).expanduser() / str(key)

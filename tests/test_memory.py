@@ -1,3 +1,4 @@
+import re
 from pathlib import Path
 
 from proofline import memory, notes, pack
@@ -49,7 +50,10 @@ def test_memory_key_and_disabled(tmp_path):
     assert memory.path(cfg) == tmp_path / "mem" / "tankwise"
     memory.promote(cfg, _run_notes(tmp_path, [(2, "a lesson")]))
     assert (tmp_path / "mem" / "tankwise" / "notes.md").is_file()
-    assert memory.path(_cfg(tmp_path)) == tmp_path / "mem" / "tankwise-repo"
+    key = memory.path(_cfg(tmp_path)).name
+    assert re.fullmatch(r"tankwise-repo-[0-9a-f]{8}", key) and key == memory.default_key(tmp_path / "tankwise-repo")
+    other = deep_merge(_cfg(tmp_path), {"run": {"repo": str(tmp_path / "elsewhere" / "tankwise-repo")}})
+    assert memory.path(other).name.startswith("tankwise-repo-") and memory.path(other) != memory.path(_cfg(tmp_path))
     off = _cfg(tmp_path, enabled=False)
     assert memory.path(off) is None and memory.load(off) == "" and memory.promote(off, tmp_path / "run") == 0
 

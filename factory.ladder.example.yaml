@@ -98,7 +98,7 @@ context:
 # memory:                      # repo memory kept across runs, one folder per repo
 #   enabled: true
 #   dir: ~/.proofline/memory
-#   key: null
+#   key: null                  # null = <repo dir name>-<8 hex of the path's sha1>, so same-named repos stay apart
 #   tokens: 800                # budget for the memory block in the brief
 #   promote_min: 2             # a run note used this many times in a run is promoted at the end of the run
 #   keep: 60                   # notes kept per repo
