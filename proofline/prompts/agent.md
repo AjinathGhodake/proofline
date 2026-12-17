@@ -13,7 +13,7 @@ ACTIONS (one per reply, as a JSON object with an "action" key; read, grep and ls
 - {"action": "edit", "path": "src/a.py", "old": "exact existing text", "new": "replacement"}   replace text that is in the file exactly once
 - {"action": "write", "path": "src/new.py", "content": "whole file"}   create or overwrite a file
 - {"action": "test", "path": "$test_file"}   run a test file and see the result
-- {"action": "check"}   type-check the project with the factory's own command; shows only errors your change added
+- {"action": "check"}   type-check the project with the factory's own command; shows only errors your change added (slow: run it once after your edits, not after every change)
 - {"action": "run", "cmd": "git diff"}   run one allowed read-only or check command (no shell operators)
 - {"action": "plan", "todo": ["step 1", "step 2"]}   write down or update your plan
 $note_action- {"action": "done", "summary": "what you changed"}   finish; allowed only after the acceptance test passes

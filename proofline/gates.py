@@ -262,11 +262,16 @@ def type_errors(ctx) -> dict[str, list[str]] | None:
     return None if r is None or (r.code != 0 and not out) else out
 
 
+def new_from(errs: dict[str, list[str]], before: dict) -> list[str]:
+    """The places of the errors beyond the baseline counts."""
+    return [p for k, places in errs.items() for p in places[int(before.get(k, 0)):]]
+
+
 def new_type_errors(ctx) -> list[str]:
     before = ctx.state.get("type_baseline")
     if before is None:
         return []
-    return [p for k, places in (type_errors(ctx) or {}).items() for p in places[int(before.get(k, 0)):]]
+    return new_from(type_errors(ctx) or {}, before)
 
 
 def lint(ctx, paths: list[str]) -> tuple[bool, str]:

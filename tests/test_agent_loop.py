@@ -656,6 +656,19 @@ def test_check_clean_and_unconfigured(loop_env):
     ctx.tc["typecheck"] = "echo boom: missing tsc; exit 3"
     text = _check(loop_env).text
     assert "\n" not in text and "exit 3" in text and "boom: missing tsc" in text
+    ctx.tc["typecheck"] = "python3 -c \"print('A' * 1000 + 'END')\"; exit 4"
+    text = _check(loop_env).text
+    assert "\n" not in text and "exit 4" in text and text.endswith("A" * 296 + "END") and "A" * 297 not in text
+
+
+def test_check_with_no_baseline_does_not_list_errors(loop_env):
+    ctx = loop_env.ctx
+    (loop_env.repo / "types.txt").write_text("src/b.ts(2,5): error TS2: new one\nsrc/c.ts(1,1): error TS3: another\n")
+    ctx.tc["typecheck"] = "cat types.txt; exit 2"
+    ctx.state.pop("type_baseline", None)
+    obs = _check(loop_env)
+    assert obs.ok and "no baseline was recorded" in obs.text and "2 errors" in obs.text and "src/b.ts" not in obs.text
+    assert gates.new_type_errors(ctx) == []
 
 
 def test_run_refusal_points_to_check(loop_env):

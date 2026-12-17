@@ -514,8 +514,12 @@ class Toolbox:
         if r.code != 0 and not errs:
             tail = " ".join(r.out[-300:].split())
             return Observation(f"type check crashed (exit {r.code}, no type errors parsed): {tail}", ok=False)
-        before = self.ctx.state.get("type_baseline") or {}
-        new = [p for k, places in errs.items() for p in places[int(before.get(k, 0)):]]
+        before = self.ctx.state.get("type_baseline")
+        if before is None:  # the gate does not judge type errors without a baseline, so neither does check
+            n = sum(len(v) for v in errs.values())
+            return Observation(f"type check ran but no baseline was recorded, so the gate does not judge type errors; "
+                               f"{n} errors found (not counted)")
+        new = gates.new_from(errs, before)
         if not new:
             return Observation(f"type check passed ({cmd})")
         text = "\n".join(new)
