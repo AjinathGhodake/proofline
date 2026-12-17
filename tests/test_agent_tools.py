@@ -447,3 +447,37 @@ def test_a_long_note_is_refused(tb):
     o = tb.run(Action("note", {"text": "x" * (NOTE_MAX + 1)}))
     assert not o.ok and "one short lesson" in o.text
     assert not (Path(tb.ctx.run_dir) / "notes.md").exists()
+
+
+def _migrations(tb, cmd="python gen.py"):
+    tb.ctx.tc["migrations"] = [{"dir": "apps/api", "config": "apps/api/drizzle.config.ts", "out": "apps/api/drizzle",
+                                "journal": "apps/api/drizzle/meta/_journal.json", "cmd": cmd}]
+
+
+def test_migration_cmd_is_allowed(tb):
+    (tb.ctx.root / "gen.py").write_text("open('generated.txt', 'w').write('x')\n")
+    assert not tb.run(Action("run", {"cmd": "python gen.py"})).ok  # not allowed until a setup names it
+    _migrations(tb)
+    obs = tb.run(Action("run", {"cmd": "python gen.py"}))
+    assert obs.ok, obs.text
+    assert (tb.ctx.root / "generated.txt").exists()
+
+
+def test_git_rm_only_inside_migrations(tb):
+    from proofline.repo import Git as RealGit
+    root = tb.ctx.root
+    tb.ctx.git = RealGit(root)  # the stub Git is not callable; git rm goes through the real one
+    (root / "apps/api/drizzle").mkdir(parents=True)
+    (root / "apps/api/drizzle/0001_x.sql").write_text("select 1;\n")
+    tb.ctx.git("add", "-A")
+    tb.ctx.git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "mig")
+    _migrations(tb)
+    assert not tb.run(Action("run", {"cmd": "git rm calc.py"})).ok
+    assert (root / "calc.py").exists()
+    assert not tb.run(Action("run", {"cmd": "git rm -r apps/api/drizzle"})).ok
+    assert not tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/../../calc.py"})).ok
+    assert (root / "apps/api/drizzle/0001_x.sql").exists()
+    obs = tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/0001_x.sql"}))
+    assert obs.ok, obs.text
+    assert not (root / "apps/api/drizzle/0001_x.sql").exists()
+    assert "apps/api/drizzle/0001_x.sql" in tb.changed

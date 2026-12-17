@@ -14,7 +14,7 @@ from pathlib import Path
 from . import gates, notes
 from .index import MAX_BYTES, Symbol, _parse_symbols, _terms
 from .protocol import ParseError, extract_json, fuzzy_replace, safe_rel, strip_think
-from .repo import SYMBOLS
+from .repo import SYMBOLS, GitError
 from .toolchain import is_test_path
 from .util import trim_output
 from .worker import _green, env_hint, phantom_imports
@@ -605,6 +605,7 @@ class Toolbox:
                 if v and v != "auto":
                     cmds.append(v.split("{")[0].strip())
         cmds += list((cfg.get("tasks") or {}).get("agent_commands") or _DEFAULT_COMMANDS)
+        cmds += [str(m.get("cmd") or "") for m in tc.get("migrations") or []]  # the generator, one per Drizzle setup
         out = []
         for c in cmds:
             try:
@@ -646,6 +647,8 @@ class Toolbox:
             return self._bad(f"cannot parse the command: {e}")
         if set(raw) & {"\n", "\r"} or any(set(tok) & _SHELL_META for tok in argv):
             return self._bad("no shell operators or wildcards (; & && || | > < ` $ ( ) { } * ? !): run one plain command")
+        if argv[:2] == ["git", "rm"]:
+            return self._git_rm(argv[2:])
         allowed = self._allowed_commands()
         pre = next((c for c in allowed if argv[:len(c)] == c), None)
         if pre is None:
@@ -662,6 +665,30 @@ class Toolbox:
         res = self.ctx.sh(shlex.join(argv), timeout=RUN_TIMEOUT_S)
         header = f"[run {shlex.join(argv)[:80]} exit {res.code}]"
         return Observation(header + "\n" + _capped(res.out), ok=res.code == 0 and not res.timed_out, header=header)
+
+    def _git_rm(self, paths: list[str]) -> Observation:
+        """git rm of broken migration files only: plain paths inside a setup's migrations folder. Runs with host git
+        (the toolchain container may have none)."""
+        outs = [str(m.get("out") or "").strip("/") for m in self.ctx.tc.get("migrations") or [] if m.get("out")]
+        if not paths or any(t.startswith("-") for t in paths):
+            return self._bad("git rm takes plain file paths only (no flags); it is for deleting a broken migration file")
+        rels = []
+        for t in paths:
+            p, err = self._rel(t)
+            if err:
+                return err
+            if not any(p == o or p.startswith(o + "/") for o in outs):
+                return self._bad(f"git rm is only allowed inside the migrations folder ({', '.join(outs) or 'none here'}): {p}")
+            rels.append(p)
+        header = f"[git rm {' '.join(rels)[:80]}]"
+        try:
+            self.ctx.git("rm", "-q", "--", *rels)
+        except GitError as e:
+            return Observation(header + "\n" + str(e), ok=False, header=header)
+        for p in rels:
+            if p not in self.changed:
+                self.changed.append(p)
+        return Observation(header + "\nremoved", header=header)
 
     def _note(self, args: dict) -> Observation:
         text = " ".join(str(args.get("text") or "").split())

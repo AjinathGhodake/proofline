@@ -232,3 +232,14 @@ def test_keep_recent_tokens_uses_the_same_threshold_rule():
             cuts.append(i)
         prev = out
     assert cuts and all(b - a >= 3 for a, b in zip(cuts, cuts[1:]))  # cleared in one pass, then held for turns
+
+
+def test_checks_line_mentions_migrations(ctx_stub):
+    from proofline.agent_context import checks_line
+    assert "DATABASE MIGRATIONS" not in checks_line(ctx_stub, "tests/test_calc.py")
+    ctx_stub.tc["migrations"] = [{"config": "apps/api/drizzle.config.ts", "out": "apps/api/drizzle",
+                                  "cmd": "pnpm --filter ./apps/api run db:generate"}]
+    line = checks_line(ctx_stub, "tests/test_calc.py")
+    assert "DATABASE MIGRATIONS" in line and "pnpm --filter ./apps/api run db:generate" in line
+    assert "the schema (see apps/api/drizzle.config.ts)" in line
+    assert "DATABASE MIGRATIONS" in opening_message(ctx_stub, task(), "tests/test_calc.py")

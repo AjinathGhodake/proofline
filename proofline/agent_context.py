@@ -137,8 +137,12 @@ def scout_action(ctx) -> str:
 
 
 def checks_line(ctx, test_file: str) -> str:
-    return (f"CHECKS THE FACTORY RUNS: type check: {ctx.tc.get('typecheck') or 'none'}; "
+    line = (f"CHECKS THE FACTORY RUNS: type check: {ctx.tc.get('typecheck') or 'none'}; "
             f"tests: {test_one_cmd(ctx.tc, [test_file]) or '(use the test action)'}\n")
+    for m in ctx.tc.get("migrations") or []:
+        line += (f"DATABASE MIGRATIONS: edit the schema (see {m.get('config')}) then run \"{m.get('cmd')}\"; never write or "
+                 f"edit migration SQL or the journal by hand; delete a broken migration file with \"git rm <path>\".\n")
+    return line
 
 
 def design_text(ctx) -> str:
