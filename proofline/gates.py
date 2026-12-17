@@ -1,6 +1,8 @@
 """Ground truth: test runs, regression vs baseline, syntax checks, anti-cheat guard."""
 from __future__ import annotations
 
+import json
+import posixpath
 import re
 import shutil
 import subprocess
@@ -385,3 +387,104 @@ def run_made_tests(ctx, t: dict) -> list[str]:
     from .orchestrator import DONE_STATES
     return sorted({p for o in ctx.state.get("tasks", []) if o is not t and o.get("id") != t.get("id")
                    and o.get("status") in DONE_STATES for p in o.get("tests_created") or []})
+
+
+def _snapshot(folder: Path) -> dict[str, bytes]:
+    return {str(f.relative_to(folder)): f.read_bytes() for f in sorted(folder.rglob("*")) if f.is_file()}
+
+
+def _restore(folder: Path, before: dict[str, bytes]) -> bool:
+    """Put the folder back exactly as snapshotted: delete new files, rewrite changed, recreate deleted. False if it failed."""
+    ok = True
+    now = _snapshot(folder) if folder.is_dir() else {}
+    for rel in now.keys() - before.keys():
+        try:
+            (folder / rel).unlink()
+        except OSError:
+            ok = False
+    for rel, data in before.items():
+        if now.get(rel) != data:
+            try:
+                (folder / rel).parent.mkdir(parents=True, exist_ok=True)
+                (folder / rel).write_bytes(data)
+            except OSError:
+                ok = False
+    return ok
+
+
+def _schema_paths(ctx, m: dict) -> tuple[str, ...]:
+    """Where the schema lives: the config's `schema:` value (relative to the setup dir), else src/db/ and schema.ts files."""
+    d = str(m.get("dir") or "").strip("/")
+    cfg = Path(ctx.root) / str(m.get("config") or "")
+    try:
+        text = cfg.read_text(encoding="utf-8", errors="replace") if m.get("config") else ""
+    except OSError:
+        text = ""
+    found = re.search(r"""\bschema\s*:\s*["']([^"']+)["']""", text)
+    if not found:
+        return ()
+    rel = found.group(1)
+    return (posixpath.normpath(posixpath.join(d, rel)),)
+
+
+def _touches_schema(ctx, m: dict, paths: list[str]) -> bool:
+    d = str(m.get("dir") or "").strip("/")
+    out = str(m.get("out") or "").strip("/")
+    named = _schema_paths(ctx, m)
+    for p in paths:
+        if out and (p == out or p.startswith(out + "/")):
+            return True
+        if is_test_path(p):
+            continue
+        if d and not (p == d or p.startswith(d + "/")):
+            continue
+        if named:
+            if any(p == s or p.startswith(s.rstrip("/") + "/") for s in named):
+                return True
+        elif p.startswith((d + "/" if d else "") + "src/db/") or p.endswith("schema.ts"):
+            return True
+    return False
+
+
+def migration_problems(ctx, base: str) -> list[str]:
+    """Drizzle: a migration .sql the journal does not list is never applied, and a schema change without its generated
+    migration breaks the next deploy. Runs the generator to see, and always leaves the migrations folder as it found it."""
+    setups = ctx.tc.get("migrations") or []
+    if not setups:
+        return []
+    problems: list[str] = []
+    changed = None
+    for m in setups:
+        out, cmd, journal = str(m.get("out") or "").strip("/"), str(m.get("cmd") or ""), str(m.get("journal") or "")
+        folder = Path(ctx.root) / out
+        try:
+            entries = json.loads((Path(ctx.root) / journal).read_text(encoding="utf-8")).get("entries") or []
+            tags = {e.get("tag") for e in entries if isinstance(e, dict)}
+        except (OSError, ValueError, AttributeError):
+            tags = set()
+        for f in sorted(folder.glob("*.sql")) if folder.is_dir() else []:
+            if f.stem not in tags:
+                p = f"{out}/{f.name}"
+                problems.append(f'{p} is not listed in {journal}, so Drizzle never applies it: delete it with '
+                                f'"git rm {p}" and create migrations with "{cmd}"')
+        if not cmd:
+            continue
+        if changed is None:
+            changed = [p for _, p in ctx.git.name_status(base)]
+        if not _touches_schema(ctx, m, changed):
+            continue
+        before = _snapshot(folder) if folder.is_dir() else {}
+        try:
+            res = ctx.sh(cmd, ctx.cfg["exec"].get("migrate_timeout_s", 120))
+            after = _snapshot(folder) if folder.is_dir() else {}
+        finally:
+            restored = _restore(folder, before)
+        if res.timed_out or res.code != 0:
+            first = ((res.out or "").strip().splitlines() or ["no output"])[0] if not res.timed_out else "timed out"
+            problems.append(f'the migration generator did not finish ("{cmd}": {first}); it may be asking about a rename: '
+                            "make the schema change in smaller steps")
+        elif after != before:
+            problems.append(f'the schema has changes no migration covers: run "{cmd}" and keep the files it writes')
+        if not restored:
+            problems.append(f"the migrations folder {out} could not be restored after the check; ask for it to be reset")
+    return problems

@@ -54,6 +54,9 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
     problems = gates.anticheat(ctx, base, protected=None, allow_test_changes=allow, allow_test_delete=removal)
     if problems:
         return _fail("guard", "the change fails these checks:\n" + "\n".join(problems[:10]))
+    mig = gates.migration_problems(ctx, base)
+    if mig:
+        return _fail("migrations", "the database migrations are not right:\n" + "\n".join(mig[:5]))
     hollow = gates.hollow(ctx, t, base)
     if hollow:
         return _fail("incomplete", "the change is not a finished, working feature:\n" + "\n".join(hollow[:10]))
