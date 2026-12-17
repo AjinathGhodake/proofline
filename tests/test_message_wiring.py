@@ -612,3 +612,45 @@ def test_change_request_without_model_diff_gets_priority(orch_env, monkeypatch):
     orchestrator.apply_cr(ctx, cr)
     added = [r for r in ctx.state["requirements"] if r.get("status") == "added"]
     assert len(added) == 1 and added[0]["priority"] == "should" and added[0]["why"] == ""
+
+
+def _prio_ask(orch_env, monkeypatch, reply):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["CSV per loan?"]
+    ctx.state["requirements"] = [{"id": "R3", "text": "Audit", "priority": "should", "why": "", "acceptance": []}]
+    ctx.cfg["ask"]["wait_s"] = 60
+    (ctx.run_dir / "spec").mkdir(exist_ok=True)
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, reply))
+    ask_human(ctx)
+    return ctx
+
+
+def test_handled_priority_reply_is_not_absorbed_late(orch_env, monkeypatch):
+    ctx = _prio_ask(orch_env, monkeypatch, "R3 could")
+    assert "R3 could" in ctx.state["answers_seen"]
+    assert absorb_late_answer(ctx) is False and not orch_env.llm.calls
+
+
+def test_late_priority_reply_is_skipped_not_routed(orch_env):
+    ctx = orch_env.ctx
+    ctx.state["asked"] = True
+    ctx.state["requirements"] = [{"id": "R3", "text": "Audit", "priority": "should", "why": "", "acceptance": []}]
+    write_answer(orch_env, "ok")
+    assert absorb_late_answer(ctx) is False and not orch_env.llm.calls
+    assert orch_env.events("priority.late_reply_skipped")
+
+
+def test_unknown_only_reply_does_not_confirm(orch_env, monkeypatch):
+    ctx = _prio_ask(orch_env, monkeypatch, "R99 must")
+    assert not ctx.state.get("priorities_confirmed")
+    assert orch_env.events("priority.aligned")[-1]["confirmed"] is False
+
+
+def test_requirements_file_includes_leftover_answer(orch_env, monkeypatch):
+    ctx = _prio_ask(orch_env, monkeypatch, "R3 could, one CSV per loan")
+    assert "one CSV per loan" in (ctx.run_dir / "spec" / "requirements.v1.md").read_text()
+
+
+def test_question_event_lists_priorities(orch_env, monkeypatch):
+    _prio_ask(orch_env, monkeypatch, "ok")
+    assert orch_env.events("human.question")[-1]["priorities"] == [{"id": "R3", "priority": "should"}]

@@ -23,7 +23,7 @@ from .index import Index, build as build_index
 from .repo import Git, list_files, repo_map
 from . import browser, floor, messages
 from .report import write_handover, write_pack
-from .spec import apply_priority_answer, diff_requirements, make_requirements, plan_tasks, render_reqs, requirements_md
+from .spec import apply_priority_answer, diff_requirements, make_requirements, norm_priority, plan_tasks, render_reqs, requirements_md
 from .toolchain import detect, is_test_path, wrap
 from .util import clock, log_command, read_json, run as run_cmd, trim_output, write_json
 from .worker import fix_regression, run_task
@@ -377,7 +377,8 @@ def ask_human(ctx: Ctx):
                 "\n\nReply ok, or e.g. R3 could, R5 must"
     (ctx.run_dir / "QUESTIONS.md").write_text(text + f"\n\nAnswer with: proofline answer <config> \"...\" "
                                              f"(waiting up to {int(wait)} s)\n", encoding="utf-8")
-    ctx.ev.emit("human.question", questions=qs, wait_s=wait)
+    ctx.ev.emit("human.question", questions=qs, wait_s=wait,
+                priorities=[{"id": r["id"], "priority": norm_priority(r.get("priority"))} for r in reqs])
     ctx.save()
     print(f"\nQUESTION for a human (answer within {int(wait)} s with `proofline answer`):\n{text}\n", flush=True)
     end = time.time() + wait
@@ -387,12 +388,16 @@ def ask_human(ctx: Ctx):
             ans = ap.read_text(encoding="utf-8").strip()
             if ans and ans not in (st.get("answers_seen") or []):
                 if reqs and (_PRIO_ANSWER.search(ans) or ans.lower().strip(" .!") in ("ok", "okay")):
-                    rest = _answer_priorities(ctx, reqs, ans)  # before routing: "R3 could" reads like a command
-                    st["priorities_confirmed"] = True
+                    rest, confirmed = _answer_priorities(ctx, reqs, ans)  # before routing: "R3 could" reads like a command
+                    st.setdefault("answers_seen", []).append(ans)
+                    if confirmed:
+                        st["priorities_confirmed"] = True
                     if rest:
                         messages.record(ctx, _answer_cr(ans), {"kind": "answer"}, "applied as the answer to the open questions")
                         st.setdefault("answers", []).append(rest)
                         st["assumptions"] = [f"Human answer to the open questions: {rest}"] + qs
+                    (ctx.run_dir / "spec" / "requirements.v1.md").write_text(
+                        requirements_md(st["requirements"], 1, st.get("assumptions") or []), encoding="utf-8")
                     ctx.save()
                     return
                 r = messages.route(ctx, ans)
@@ -426,17 +431,16 @@ def ask_human(ctx: Ctx):
 _PRIO_ANSWER = re.compile(r"\bR\d+\s*[:=\-]?\s*(must|should|could)\b", re.I)
 
 
-def _answer_priorities(ctx, reqs: list[dict], ans: str) -> str:
-    """Apply `R3 could, R5 must` from a reply, rewrite the requirements file, and return what is left of the reply."""
+def _answer_priorities(ctx, reqs: list[dict], ans: str) -> tuple[str, bool]:
+    """Apply `R3 could, R5 must` from a reply. Returns what is left of the reply and whether it confirmed the
+    priorities (it changed some, or said ok). A reply of only unknown ids confirms nothing."""
     changes, unknown = apply_priority_answer(reqs, ans)
-    st = ctx.state
-    if changes:
-        (ctx.run_dir / "spec" / "requirements.v1.md").write_text(
-            requirements_md(st["requirements"], 1, st.get("assumptions") or []), encoding="utf-8")
-    ctx.ev.emit("priority.aligned", changes=changes, unknown=unknown, confirmed=True)
+    ok = bool(re.match(r"\s*(ok|okay)\b", ans, re.I))
+    confirmed = bool(changes) or ok
+    ctx.ev.emit("priority.aligned", changes=changes, unknown=unknown, confirmed=confirmed)
     rest = re.sub(r"^\s*(ok|okay)\b", " ", _PRIO_ANSWER.sub(" ", ans), flags=re.I)
     rest = re.sub(r"\s+", " ", re.sub(r"[,;]+", " ", rest)).strip(" .!")
-    return rest if re.search(r"\w", rest) else ""
+    return (rest if re.search(r"\w", rest) else ""), confirmed
 
 
 def requeue_blocked(ctx) -> bool:
@@ -520,6 +524,11 @@ def absorb_late_answer(ctx) -> bool:
     except OSError:
         return False
     if not ans or ans in (st.get("answers") or []) or ans in (st.get("answers_seen") or []):
+        return False
+    if st.get("requirements") and (_PRIO_ANSWER.search(ans) or ans.lower().strip(" .!") in ("ok", "okay")):
+        st.setdefault("answers_seen", []).append(ans)  # a priority reply that came late: not routed, not applied
+        ctx.ev.emit("priority.late_reply_skipped", text=ans[:300], note="priorities are fixed once the wait ends")
+        ctx.save()
         return False
     r = messages.route(ctx, ans)
     cr = _answer_cr(ans, r)
