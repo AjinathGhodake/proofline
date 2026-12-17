@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import signal
 import sys
 import threading
@@ -387,7 +386,8 @@ def ask_human(ctx: Ctx):
         if ap.exists():
             ans = ap.read_text(encoding="utf-8").strip()
             if ans and ans not in (st.get("answers_seen") or []):
-                if reqs and (priority_clauses(ans)[0] or _is_ok(ans)):
+                pairs, _, said_ok = priority_clauses(ans)
+                if reqs and (pairs or said_ok):
                     rest, confirmed = _answer_priorities(ctx, reqs, ans)  # before routing: "R3 could" reads like a command
                     st.setdefault("answers_seen", []).append(ans)
                     st["priorities_confirmed"] = confirmed
@@ -420,6 +420,9 @@ def ask_human(ctx: Ctx):
                 messages.record(ctx, _answer_cr(ans), r, "applied as the answer to the open questions")
                 st.setdefault("answers", []).append(ans)
                 st["assumptions"] = [f"Human answer to the open questions: {ans}"] + qs
+                if reqs:  # an answer that did not confirm the priorities leaves the model's in place
+                    st["priorities_confirmed"] = False
+                    ctx.ev.emit("priority.unconfirmed", reason="reply did not address priorities", kept="the model's priorities")
                 ctx.save()
                 return
         time.sleep(2)
@@ -429,17 +432,14 @@ def ask_human(ctx: Ctx):
         ctx.ev.emit("priority.unconfirmed", reason="no answer", kept="the model's priorities")
 
 
-def _is_ok(ans: str) -> bool:
-    return ans.lower().strip(" .!") in ("ok", "okay")
-
-
 def _answer_priorities(ctx, reqs: list[dict], ans: str) -> tuple[str, bool]:
     """Apply the `R3 could` clauses of a reply. Returns the other clauses of the reply and whether it confirmed
     the priorities (it changed some, or said ok). A reply of only unknown ids confirms nothing."""
     changes, unknown = apply_priority_answer(reqs, ans)
-    confirmed = bool(changes) or _is_ok(ans)
+    _, others, ok = priority_clauses(ans)
+    confirmed = bool(changes) or ok
     ctx.ev.emit("priority.aligned", changes=changes, unknown=unknown, confirmed=confirmed)
-    return ", ".join(priority_clauses(ans)[1]), confirmed
+    return ", ".join(others), confirmed
 
 
 def requeue_blocked(ctx) -> bool:
@@ -524,8 +524,8 @@ def absorb_late_answer(ctx) -> bool:
         return False
     if not ans or ans in (st.get("answers") or []) or ans in (st.get("answers_seen") or []):
         return False
-    pairs, others = priority_clauses(ans)
-    if st.get("requirements") and ((pairs and not others) or _is_ok(ans)):
+    pairs, others, ok = priority_clauses(ans)
+    if st.get("requirements") and (pairs or ok) and not others:
         st.setdefault("answers_seen", []).append(ans)  # a priority reply that came late: not routed, not applied
         ctx.ev.emit("priority.late_reply_skipped", text=ans[:300], note="priorities are fixed once the wait ends")
         ctx.save()

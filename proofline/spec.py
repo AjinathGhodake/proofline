@@ -74,17 +74,23 @@ def norm_priority(x) -> str:
 _PRIO_CLAUSE = re.compile(r"^\s*(R\d+)\s*[:=\-]?\s*(must|should|could)\s*\.?\s*$", re.I)
 
 
-def priority_clauses(text: str) -> tuple[list[tuple[str, str]], list[str]]:
+_OK_CLAUSE = re.compile(r"^\s*(ok|okay)\s*[.!]*\s*$", re.I)
+
+
+def priority_clauses(text: str) -> tuple[list[tuple[str, str]], list[str], bool]:
     """Split a reply on newlines, commas and semicolons. A clause is a priority statement only when all of it is
-    `R3 could`; everything else stays answer text. Returns the (id, level) pairs and the other clauses."""
-    pairs, rest = [], []
+    `R3 could`; an `ok` clause confirms; everything else stays answer text. Returns the (id, level) pairs, the
+    other clauses and whether an `ok` clause was there."""
+    pairs, rest, ok = [], [], False
     for c in re.split(r"[\n,;]+", text or ""):
         m = _PRIO_CLAUSE.match(c)
         if m:
             pairs.append((m.group(1).upper(), m.group(2).lower()))
+        elif _OK_CLAUSE.match(c):
+            ok = True
         elif c.strip():
             rest.append(c.strip())
-    return pairs, rest
+    return pairs, rest, ok
 
 
 def apply_priority_answer(reqs: list[dict], answer: str) -> tuple[list[dict], list[str]]:

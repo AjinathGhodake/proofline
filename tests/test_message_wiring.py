@@ -687,3 +687,51 @@ def test_unknown_only_reply_ends_unconfirmed(orch_env, monkeypatch):
     ctx = _prio_ask(orch_env, monkeypatch, "R99 must")
     assert ctx.state["priorities_confirmed"] is False
     assert orch_env.events("priority.unconfirmed")
+
+
+def test_free_text_answer_ends_unconfirmed(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["CSV per loan?"]
+    ctx.state["requirements"] = [{"id": "R3", "text": "a", "priority": "should", "why": "", "acceptance": []}]
+    ctx.cfg["ask"]["wait_s"] = 60
+    orch_env.llm.script([route_json("answer")])
+    reply = "Export for R3 should be CSV, one per loan"
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, reply))
+    ask_human(ctx)
+    assert ctx.state["priorities_confirmed"] is False
+    assert orch_env.events("priority.unconfirmed")
+
+
+def test_ok_clause_confirms_and_is_not_answer_text(orch_env, monkeypatch):
+    ctx = _prio_ask(orch_env, monkeypatch, "OK., R3 could")
+    assert ctx.state["requirements"][0]["priority"] == "could"
+    assert ctx.state["priorities_confirmed"] is True
+    assert not ctx.state.get("answers")
+
+
+def test_ok_clause_after_unchanged_priority_confirms(orch_env, monkeypatch):
+    ctx = _prio_ask(orch_env, monkeypatch, "R3 should, ok")
+    assert ctx.state["priorities_confirmed"] is True and not ctx.state.get("answers")
+
+
+def test_late_ok_and_priority_clauses_are_skipped(orch_env):
+    ctx = orch_env.ctx
+    ctx.state["asked"] = True
+    ctx.state["requirements"] = [{"id": "R3", "text": "a", "priority": "should", "why": "", "acceptance": []}]
+    write_answer(orch_env, "ok, R3 could")
+    assert absorb_late_answer(ctx) is False and not orch_env.llm.calls
+
+
+def test_mixed_reply_keeps_leftover_text_end_to_end(orch_env, monkeypatch):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["CSV per loan?"]
+    ctx.state["requirements"] = [{"id": f"R{i}", "text": "t", "priority": "should", "why": "", "acceptance": []} for i in (1, 2, 3)]
+    ctx.cfg["ask"]["wait_s"] = 60
+    (ctx.run_dir / "spec").mkdir(exist_ok=True)
+    reply = "R2 could, r3: MUST, R99 must, also add dark mode"
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, reply))
+    ask_human(ctx)
+    assert [r["priority"] for r in ctx.state["requirements"]] == ["should", "could", "must"]
+    assert ctx.state["answers"] == ["also add dark mode"]
+    assert "also add dark mode" in ctx.state["assumptions"][0]
+    assert orch_env.events("priority.aligned")[-1]["unknown"] == ["R99"]
