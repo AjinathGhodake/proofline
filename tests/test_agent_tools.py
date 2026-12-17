@@ -518,3 +518,15 @@ def test_git_rm_unlinks_an_untracked_migration_file(tb):
     assert not (root / "apps/api/drizzle/0001_x.sql").exists() and "apps/api/drizzle/0001_x.sql" in tb.changed
     obs = tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/0404_missing.sql"}))
     assert not obs.ok and "did not match" in obs.text
+
+
+def test_git_rm_records_earlier_removals_when_a_later_path_fails(tb):
+    from proofline.repo import Git as RealGit
+    root = tb.ctx.root
+    tb.ctx.git = RealGit(root)
+    (root / "apps/api/drizzle").mkdir(parents=True)
+    (root / "apps/api/drizzle/0001_x.sql").write_text("select 1;\n")
+    _migrations(tb)
+    obs = tb.run(Action("run", {"cmd": "git rm apps/api/drizzle/0001_x.sql apps/api/drizzle/0404.sql"}))
+    assert not obs.ok and not (root / "apps/api/drizzle/0001_x.sql").exists()
+    assert tb.changed == ["apps/api/drizzle/0001_x.sql"]

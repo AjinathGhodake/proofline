@@ -307,3 +307,13 @@ def test_generator_errors_that_the_agent_can_cause_are_not_environment_problems(
         assert "environment problem" not in p and "may be asking about a rename" in p
     for res in (r("sh: gen: command not found"), r("", 127), r(" ERR_PNPM_NO_SCRIPT  Missing script: db:generate")):
         assert "environment problem" in _generator_problem("gen", res)
+
+
+def test_only_snapshots_are_exempt_from_the_diff_cap(tmp_path):
+    e = _setup(tmp_path)
+    _w(e.repo / "drizzle/meta/0001_snapshot.json", "{\n" + '  "a": 1,\n' * 900 + "}\n")
+    assert not any("diff too large" in p for p in gates.anticheat(e.ctx, e.base))
+    for name in ("0002_big.sql", "helper.ts", "meta/notes.txt"):
+        _w(e.repo / "drizzle" / name, "select 1;\n" * 900)
+        assert any("diff too large" in p for p in gates.anticheat(e.ctx, e.base)), name
+        (e.repo / "drizzle" / name).unlink()

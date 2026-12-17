@@ -250,7 +250,7 @@ def anticheat(ctx, base: str, protected: dict[str, str] | None = None, allow_tes
         if line.startswith("--- "):
             continue
         if line.startswith("+"):
-            added += not _in_outs(cur_path, outs)  # a generated snapshot is not the agent's change to size
+            added += not _is_snapshot(cur_path, outs)  # a generated snapshot is not the agent's change to size
             if cur_file and (SKIP_ADDED.match(line) or (cur_file.endswith(JS_EXT) and SKIP_ADDED_JS.match(line))):
                 problems.append(f"{cur_file}: adds a skip/only marker: {line[1:].strip()[:80]}")
             if SECRET.search(line):
@@ -258,7 +258,7 @@ def anticheat(ctx, base: str, protected: dict[str, str] | None = None, allow_tes
             if cur_file and is_test_path(cur_file) and ASSERTS.search(line):
                 added_asserts[cur_file] = added_asserts.get(cur_file, 0) + 1
         elif line.startswith("-"):
-            removed += not _in_outs(cur_path, outs)
+            removed += not _is_snapshot(cur_path, outs)
             if cur_file and is_test_path(cur_file) and ASSERTS.search(line):
                 removed_asserts[cur_file] = removed_asserts.get(cur_file, 0) + 1
     for f, n in removed_asserts.items():
@@ -281,19 +281,19 @@ def _migration_outs(ctx) -> list[str]:
     return [o for m in ctx.tc.get("migrations") or [] if (o := str(m.get("out") or "").strip("/"))]
 
 
-def _in_outs(path: str | None, outs: list[str]) -> bool:
-    return bool(path) and any(path.startswith(o + "/") for o in outs)
+def _is_snapshot(path: str | None, outs: list[str]) -> bool:
+    """A generated Drizzle snapshot: <out>/meta/*.json. Neither sized by the diff cap nor shown to the review model."""
+    return bool(path) and path.endswith(".json") and any(path.startswith(o + "/meta/") for o in outs)
 
 
 def review_diff(ctx, diff: str) -> str:
-    """The diff the review model reads, without each setup's generated <out>/meta/*.json (snapshots: thousands of lines)."""
-    outs = [o + "/meta/" for o in _migration_outs(ctx)]
+    """The diff the review model reads, without each setup's generated snapshots (thousands of lines)."""
+    outs = _migration_outs(ctx)
     if not outs:
         return diff
-    def meta(part: str) -> bool:
-        path = part.split("\n", 1)[0].rsplit(" b/", 1)[-1]
-        return part.startswith("diff --git ") and path.endswith(".json") and any(path.startswith(o) for o in outs)
-    return "".join(part for part in re.split(r"(?m)^(?=diff --git )", diff) if not meta(part))
+    head = lambda part: part.split("\n", 1)[0].rsplit(" b/", 1)[-1]  # noqa: E731
+    return "".join(part for part in re.split(r"(?m)^(?=diff --git )", diff)
+                   if not (part.startswith("diff --git ") and _is_snapshot(head(part), outs)))
 
 
 def hollow(ctx, t: dict, base: str) -> list[str]:
