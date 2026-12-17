@@ -852,6 +852,24 @@ def test_check_crash_and_no_baseline_say_what_to_do_next(loop_env):
     assert "go on with the test action" in _check(loop_env).text
 
 
+def test_agent_budget_respects_the_smallest_endpoint_context(loop_env, monkeypatch):
+    from proofline import agent
+    ctx = loop_env.ctx
+    ctx.cfg["models"].update(context_tokens=32768, max_tokens=1000)
+    ctx.cfg["tasks"]["context_tokens"] = 40000
+    ctx.llm.endpoints = {"a": {"context_tokens": 8000}, "b": {}}
+    assert agent.context_budget(ctx, "edit") == int(8000 * 0.8) - 1024
+    ctx.llm.endpoints = {"a": {}, "b": {}}
+    assert agent.context_budget(ctx, "edit") == int(32768 * 0.8) - 1024
+    seen = []
+    real = agent.compact
+    monkeypatch.setattr(agent, "compact", lambda m, b, **kw: seen.append(b) or real(m, b, **kw))
+    ctx.llm.endpoints = {"b": {"context_tokens": 6000}}
+    loop_env.script(happy())
+    run_agent(ctx, loop_env.t, loop_env.base, time.time() + 600)
+    assert seen and set(seen) == {int(6000 * 0.8) - 1024}
+
+
 def test_opening_tells_the_model_to_find_before_grep(loop_env):
     from proofline.agent_context import opening_message
     text = opening_message(loop_env.ctx, loop_env.t, "tests/test_sub.py")

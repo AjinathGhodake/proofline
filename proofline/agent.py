@@ -189,6 +189,21 @@ def _cut_short(e: Exception) -> str:
     return f"internal error: {type(e).__name__}: {e}"[:300]
 
 
+def context_budget(ctx, role: str) -> int:
+    """The size compact() keeps the conversation under: below the models' and tasks' context_tokens and below the
+    smallest context_tokens of the endpoints serving this role, so the cache-stable compaction always acts before
+    llm.fit() would cut into the opening message on every call (and move the cut, losing the prompt cache)."""
+    tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
+    mt = max(int(mcfg["max_tokens"]), int(mcfg.get("min_max_tokens", 1024)))  # what llm.chat reserves for the reply
+    budget = min(int(int(mcfg["context_tokens"]) * 0.8) - mt, int(tcfg.get("context_tokens") or 10 ** 9))
+    eps = getattr(ctx.llm, "endpoints", None) or {}
+    for ref in (ctx.llm.models_for(role) if hasattr(ctx.llm, "models_for") else []):
+        ep = eps.get(ref.split("/", 1)[0]) or {}
+        if ep.get("context_tokens"):
+            budget = min(budget, int(int(ep["context_tokens"]) * 0.8) - mt)
+    return budget
+
+
 def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", opening: str | None = None,
               final: bool = True, ladder: bool = False) -> str:
     """role: the model chain the loop uses; opening: the first user message instead of opening_message(...);
@@ -196,11 +211,11 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
     ladder=True (a ladder loop rung): the note action is offered, and review rounds count against the task attempt's
     total in t["review_rounds_used"] (shared with the one-shot, repair and other loop rungs)."""
     tid, attempt_no = t["id"], t.get("attempt_no", 1)
-    tcfg, mcfg = ctx.cfg["tasks"], ctx.cfg["models"]
+    tcfg = ctx.cfg["tasks"]
     max_steps = int(tcfg.get("max_steps", 30))
     keep_recent = int(tcfg.get("keep_recent_tokens") or 0) or None
     token_cap = int(tcfg.get("max_task_tokens") or 0) or None
-    budget = min(int(int(mcfg["context_tokens"]) * 0.8) - int(mcfg["max_tokens"]), int(tcfg.get("context_tokens") or 10 ** 9))
+    budget = context_budget(ctx, role)
     test_file = guess_test_file(ctx, t, t["files"])
     t["test_file"] = test_file
     existed = (Path(ctx.root) / test_file).exists()
