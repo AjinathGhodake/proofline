@@ -71,16 +71,28 @@ def norm_priority(x) -> str:
     return x if x in PRIORITIES else "should"
 
 
-_PRIO_RE = re.compile(r"\b(R\d+)\s*[:=\-]?\s*(must|should|could)\b", re.I)
+_PRIO_CLAUSE = re.compile(r"^\s*(R\d+)\s*[:=\-]?\s*(must|should|could)\s*\.?\s*$", re.I)
+
+
+def priority_clauses(text: str) -> tuple[list[tuple[str, str]], list[str]]:
+    """Split a reply on newlines, commas and semicolons. A clause is a priority statement only when all of it is
+    `R3 could`; everything else stays answer text. Returns the (id, level) pairs and the other clauses."""
+    pairs, rest = [], []
+    for c in re.split(r"[\n,;]+", text or ""):
+        m = _PRIO_CLAUSE.match(c)
+        if m:
+            pairs.append((m.group(1).upper(), m.group(2).lower()))
+        elif c.strip():
+            rest.append(c.strip())
+    return pairs, rest
 
 
 def apply_priority_answer(reqs: list[dict], answer: str) -> tuple[list[dict], list[str]]:
-    """Read lines like `R3 could, r5: MUST` from a person's reply and set those requirements' priorities in place.
-    Returns the changes ({id, from, to}) and the ids that match no requirement."""
+    """Read clauses like `R3 could` / `r5: MUST` from a person's reply and set those requirements' priorities in
+    place. Returns the changes ({id, from, to}) and the ids that match no requirement."""
     by_id = {r["id"].upper(): r for r in reqs}
     changes, unknown = [], []
-    for rid, level in _PRIO_RE.findall(answer or ""):
-        rid, level = rid.upper(), level.lower()
+    for rid, level in priority_clauses(answer)[0]:
         r = by_id.get(rid)
         if r is None:
             if rid not in unknown:

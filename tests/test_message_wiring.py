@@ -654,3 +654,36 @@ def test_requirements_file_includes_leftover_answer(orch_env, monkeypatch):
 def test_question_event_lists_priorities(orch_env, monkeypatch):
     _prio_ask(orch_env, monkeypatch, "ok")
     assert orch_env.events("human.question")[-1]["priorities"] == [{"id": "R3", "priority": "should"}]
+
+
+@pytest.mark.parametrize("reply", ["Export for R3 should be CSV, one per loan", "R5 could also cover reruns"])
+def test_sentence_with_priority_words_is_an_answer_on_the_wait_path(orch_env, monkeypatch, reply):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["CSV per loan?"]
+    ctx.state["requirements"] = [{"id": "R3", "text": "a", "priority": "should", "why": "", "acceptance": []},
+                                 {"id": "R5", "text": "b", "priority": "must", "why": "", "acceptance": []}]
+    ctx.cfg["ask"]["wait_s"] = 60
+    orch_env.llm.script([route_json("answer")])
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, reply))
+    ask_human(ctx)
+    assert [r["priority"] for r in ctx.state["requirements"]] == ["should", "must"]
+    assert ctx.state["assumptions"][0] == f"Human answer to the open questions: {reply}"
+    assert not orch_env.events("priority.aligned")
+
+
+@pytest.mark.parametrize("reply", ["Export for R3 should be CSV, one per loan", "R5 could also cover reruns"])
+def test_sentence_with_priority_words_is_an_answer_on_the_late_path(orch_env, reply):
+    ctx = orch_env.ctx
+    ctx.state["asked"] = True
+    ctx.state["requirements"] = [{"id": "R3", "text": "a", "priority": "should", "why": "", "acceptance": []}]
+    orch_env.llm.script([route_json("answer")])
+    write_answer(orch_env, reply)
+    assert absorb_late_answer(ctx) is True
+    assert ctx.state["answers"] == [reply]
+    assert ctx.state["requirements"][0]["priority"] == "should"
+
+
+def test_unknown_only_reply_ends_unconfirmed(orch_env, monkeypatch):
+    ctx = _prio_ask(orch_env, monkeypatch, "R99 must")
+    assert ctx.state["priorities_confirmed"] is False
+    assert orch_env.events("priority.unconfirmed")
