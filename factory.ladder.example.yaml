@@ -74,6 +74,9 @@ tasks:
   keep_recent_tokens: 10000
   review_rounds: 2
   worker: ladder
+  # scout_steps: 8             # agent worker: model turns one scout (read-only child loop on role fast) may take
+  # scouts_per_attempt: 3      # agent worker: scouts one task attempt may start; 0 = off
+  # scout_first: false         # agent/ladder worker: start every attempt with one scout whose brief opens the loop
 report:
   title: Proofline run report
   team: ''
@@ -90,3 +93,16 @@ context:
   rules_max_chars: 6000
   component_docs_max: 3
   component_doc_max_chars: 2500
+# spec:
+#   must_share: 0.4            # at most this share of requirements may be "must"; 0 turns the cap off
+# memory:                      # repo memory kept across runs, one folder per repo
+#   enabled: true
+#   dir: ~/.proofline/memory
+#   key: null
+#   tokens: 800                # budget for the memory block in the brief
+#   promote_min: 2             # a note seen in this many runs is promoted
+#   keep: 60                   # notes kept per repo
+# hooks:                       # shell hooks; stdin is JSON (event, task, action, args, ok, text, status)
+#   - event: post_task         # pre_task | post_task | pre_action | post_action
+#     cmd: echo "$(date) done" >> /tmp/proofline-tasks.log
+#     timeout_s: 10

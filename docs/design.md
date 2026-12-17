@@ -363,3 +363,14 @@ Local files read for the fit-gap
 - The "no published CR-to-code impact system" claim, which comes from search only.
 - Every competitor-share and failure-rate percentage, which is my estimate.
 - The shared model, CR transport, reporting protocol and pre-build rule, which are unknown until 10:00 AM.
+
+## 11. Scouts, hooks and memory
+
+Design: `docs/superpowers/specs/2026-12-17-subagents-hooks-memory-design.md`. Settings are in `factory.ladder.example.yaml`.
+
+- **Scouts.** `tasks.scout_steps` (8) caps the turns one scout may take. It is a read-only child loop on role `fast`. `tasks.scouts_per_attempt` (3, 0 = off) caps scouts per attempt. `tasks.scout_first` (false) starts every attempt with one scout whose brief opens the loop.
+- **Must budget.** `spec.must_share` (0.4, 0 = off) caps the share of requirements marked "must". A human priority answer always overrides it.
+- **Test correction.** A later task may correct a test written by an earlier task of the same run. It may not delete or strip its assertions. Tests from before the run stay locked.
+- **Hooks.** `hooks:` is a list of `{event, match, cmd, timeout_s}`. Events are `pre_task`, `post_task`, `pre_action` and `post_action`. The hook reads JSON on stdin. Exit 0 appends stdout to the post_action observation (1000 chars max). Exit 2 on `pre_action` blocks the action and sends stderr back. Other failures and timeouts are logged as `hook.error` and ignored.
+- **Built-in hooks.** `budget_hint`, `wander_guard` and `scout_first`.
+- **Repo memory.** `memory:` (enabled, `~/.proofline/memory`, tokens 800) keeps notes across runs. A note seen in `promote_min` (2) runs is promoted. Each repo keeps `keep` (60) notes.
