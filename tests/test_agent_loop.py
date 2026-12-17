@@ -164,6 +164,20 @@ def test_run_made_test_edit_passes_the_gates(loop_env):
     assert loop_env.t["updated_run_tests"] == ["tests/test_calc.py"]
 
 
+def test_run_made_test_may_not_lose_its_assertions(loop_env):
+    loop_env.ctx.state["tasks"].append({"id": "T00", "status": "passed", "tests_created": ["tests/test_calc.py"]})
+    gut = act(action="edit", path="tests/test_calc.py", old="    assert add(1, 2) == 3\n", new="    # nothing\n    pass\n")
+    loop_env.script([gut] + happy() + [stuck("gave up")])
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    assert any("removes 1 assertions" in o for o in loop_env.observations())
+
+
+def test_deleting_a_run_made_test_is_refused(loop_env):
+    loop_env.ctx.state["tasks"].append({"id": "T00", "status": "passed", "tests_created": ["tests/test_calc.py"]})
+    (loop_env.repo / "tests" / "test_calc.py").unlink()
+    assert any("deleting a test file" in x for x in gates.anticheat(loop_env.ctx, loop_env.base))
+
+
 def test_gate_failure_feeds_back_instead_of_restarting(loop_env):
     loop_env.script([write_test_action(SUB_TEST), run_test(), bad_edit(), done(), fix_edit(), done()])
     assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
