@@ -1,0 +1,58 @@
+{
+  "label": "Ladder weak b (Haiku only for every role, after find/check/feedback fixes, USD5 cap)",
+  "tasks_passed": 2,
+  "tasks_total": 12,
+  "prompt_tokens": 9930945,
+  "completion_tokens": 761758,
+  "cache_read": 7070335,
+  "cost_usd": 1.0236,
+  "unpriced_calls": 0,
+  "wall_s": 5681,
+  "task_median_s": 127,
+  "strong_calls": 435,
+  "by_phase": {
+    "probe": {
+      "calls": 1,
+      "prompt_tokens": 616,
+      "cost_usd": 0.0001
+    },
+    "spec-#": {
+      "calls": 1,
+      "prompt_tokens": 8421,
+      "cost_usd": 0.003
+    },
+    "plan-#": {
+      "calls": 1,
+      "prompt_tokens": 11735,
+      "cost_usd": 0.0076
+    },
+    "T#-oneshot": {
+      "calls": 16,
+      "prompt_tokens": 198326,
+      "cost_usd": 0.0824
+    },
+    "T#-repair": {
+      "calls": 15,
+      "prompt_tokens": 238127,
+      "cost_usd": 0.0791
+    },
+    "T#-review-#": {
+      "calls": 14,
+      "prompt_tokens": 174488,
+      "cost_usd": 0.0457
+    },
+    "T#-s#": {
+      "calls": 387,
+      "prompt_tokens": 9299232,
+      "cost_usd": 0.8058
+    }
+  },
+  "by_model": {
+    "cc/haiku": {
+      "calls": 435,
+      "prompt_tokens": 9930945,
+      "completion_tokens": 761758,
+      "cost_usd": 1.0236
+    }
+  }
+}

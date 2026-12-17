@@ -1,0 +1,60 @@
+{
+  "label": "Baseline 2a (agent worker on this branch incl. Task 8 loop changes, Claude only,  cap)",
+  "tasks_passed": 5,
+  "tasks_total": 14,
+  "prompt_tokens": 5550000,
+  "completion_tokens": 374287,
+  "cache_read": 8040,
+  "cost_usd": 5.0689,
+  "unpriced_calls": 0,
+  "wall_s": 2435,
+  "task_median_s": 166,
+  "strong_calls": 223,
+  "by_phase": {
+    "probe": {
+      "calls": 1,
+      "prompt_tokens": 595,
+      "cost_usd": 0.0025
+    },
+    "spec-#": {
+      "calls": 1,
+      "prompt_tokens": 8383,
+      "cost_usd": 0.0244
+    },
+    "plan-#": {
+      "calls": 1,
+      "prompt_tokens": 11382,
+      "cost_usd": 0.0923
+    },
+    "T#-s#": {
+      "calls": 213,
+      "prompt_tokens": 5394878,
+      "cost_usd": 3.7783
+    },
+    "T#-review-#": {
+      "calls": 7,
+      "prompt_tokens": 134762,
+      "cost_usd": 1.1713
+    }
+  },
+  "by_model": {
+    "cc/sonnet": {
+      "calls": 27,
+      "prompt_tokens": 646144,
+      "completion_tokens": 21665,
+      "cost_usd": 2.7698
+    },
+    "cc/haiku": {
+      "calls": 189,
+      "prompt_tokens": 4769094,
+      "completion_tokens": 347957,
+      "cost_usd": 1.1278
+    },
+    "cc/opus": {
+      "calls": 7,
+      "prompt_tokens": 134762,
+      "completion_tokens": 4665,
+      "cost_usd": 1.1713
+    }
+  }
+}
