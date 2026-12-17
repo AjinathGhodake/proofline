@@ -336,7 +336,7 @@ def phase_spec(ctx: Ctx, watcher):
     brief = (ctx.run_dir / "spec" / "brief.md").read_text(encoding="utf-8")
     res = make_requirements(ctx, brief, _overview(ctx))
     st["requirements"] = res["requirements"]
-    st["assumptions"] = res.get("assumptions", [])
+    st["assumptions"] = res.get("assumptions", []) + [f"Analysis question: {q}" for q in (st.get("analysis") or {}).get("questions", [])]
     st["req_history"] = [{"version": 1, "at": time.time(), "requirements": res["requirements"]}]
     (ctx.run_dir / "spec" / "requirements.v1.md").write_text(
         requirements_md(res["requirements"], 1, st["assumptions"]), encoding="utf-8")

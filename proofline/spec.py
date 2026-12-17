@@ -63,6 +63,14 @@ def ask_json(ctx, role: str, user: str, validate, tag: str, tries: int = 3, max_
 
 # ------------------------------------------------------------------ requirements
 
+PRIORITIES = ("must", "should", "could")
+
+
+def norm_priority(x) -> str:
+    x = str(x or "").strip().lower()
+    return x if x in PRIORITIES else "should"
+
+
 def _norm_req(r: dict, i: int) -> dict:
     rid = str(r.get("id") or f"R{i}").strip().upper()
     if not re.fullmatch(r"R\d+", rid):
@@ -73,7 +81,8 @@ def _norm_req(r: dict, i: int) -> dict:
     acc = r.get("acceptance") or r.get("acceptance_criteria") or []
     if isinstance(acc, str):
         acc = [acc]
-    return {"id": rid, "text": text, "acceptance": [str(a).strip() for a in acc if str(a).strip()][:6] or [f"WHEN used THEN {text}"]}
+    return {"id": rid, "text": text, "acceptance": [str(a).strip() for a in acc if str(a).strip()][:6] or [f"WHEN used THEN {text}"],
+            "priority": norm_priority(r.get("priority")), "why": str(r.get("why") or "").strip()[:200]}
 
 
 def _text_key(text: str) -> str:
@@ -108,7 +117,8 @@ def bullets_fallback(brief: str) -> dict:
              if re.match(r"^\s*(?:[-*•]|\d+[.)])\s+\S", l)]
     if not items:
         items = [brief.strip()[:2000]]
-    return {"requirements": [{"id": f"R{i}", "text": t, "acceptance": [f"WHEN the feature is used THEN {t}"]}
+    return {"requirements": [{"id": f"R{i}", "text": t, "acceptance": [f"WHEN the feature is used THEN {t}"],
+                              "priority": "should", "why": ""}
                              for i, t in enumerate(items[:15], 1)],
             "assumptions": ["Requirements were taken verbatim from the brief (model output was not usable)."]}
 
@@ -125,7 +135,7 @@ def render_reqs(reqs: list[dict]) -> str:
     out = []
     for r in reqs:
         st = f" [{r['status']}]" if r.get("status") and r["status"] != "unchanged" else ""
-        out.append(f"{r['id']}{st}: {r['text']}")
+        out.append(f"{r['id']} [{norm_priority(r.get('priority'))}]{st}: {r['text']}")
         out += [f"  - {a}" for a in r.get("acceptance", [])]
     return "\n".join(out)
 
@@ -134,8 +144,10 @@ def requirements_md(reqs: list[dict], version: int, assumptions=()) -> str:
     lines = [f"# Requirements v{version}", ""]
     for r in reqs:
         st = f" _{r['status']}_" if r.get("status") else ""
-        lines.append(f"## {r['id']}{st}")
+        lines.append(f"## {r['id']} [{norm_priority(r.get('priority')).upper()}]{st}")
         lines.append(r["text"])
+        if r.get("why"):
+            lines.append(f"_Why: {r['why']}_")
         lines += [f"- {a}" for a in r.get("acceptance", [])]
         lines.append("")
     if assumptions:
@@ -164,6 +176,10 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
                 r["text"] = next((x["text"] for x in reqs if x["id"] == str(r.get("id")).upper()), "removed")
             n = _norm_req(r, nxt + i)
             n["status"] = st
+            old = next((x for x in reqs if x["id"] == n["id"]), None)
+            if old and "priority" not in r:  # a changed requirement keeps its priority unless the model gives a new one
+                n["priority"] = norm_priority(old.get("priority"))
+                n["why"] = n["why"] or old.get("why", "")
             if st != "added" and n["id"] not in known:
                 n["status"] = "added"
             tk = _text_key(n["text"])
@@ -175,7 +191,7 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
         ids = {r["id"] for r in out}
         for r in reqs:  # anything the model dropped stays unchanged
             if r["id"] not in ids:
-                out.insert(0, {**r, "status": "unchanged"})
+                out.insert(0, {**r, "priority": norm_priority(r.get("priority")), "status": "unchanged"})
         nid = nxt
         for r in out:  # renumber added ones so they never collide
             if r["status"] == "added" and r["id"] in known:
@@ -190,8 +206,8 @@ def diff_requirements(ctx, reqs: list[dict], cr_text: str, version: int) -> dict
                         validate, "cr-diff")
     except Invalid as e:
         ctx.ev.emit("cr.fallback", reason=str(e)[:300])
-        return {"requirements": [{**r, "status": "unchanged"} for r in reqs] +
-                [{"id": f"R{nxt}", "text": cr_text.strip()[:2000], "status": "added",
+        return {"requirements": [{**r, "priority": norm_priority(r.get("priority")), "status": "unchanged"} for r in reqs] +
+                [{"id": f"R{nxt}", "text": cr_text.strip()[:2000], "status": "added", "priority": "should", "why": "",
                   "acceptance": ["WHEN the change request is implemented THEN its described behaviour works"]}],
                 "summary": "Change request added as one new requirement (model output was not usable)."}
 

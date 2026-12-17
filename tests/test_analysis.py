@@ -163,3 +163,69 @@ def test_plan_prompt_gets_analysis(tmp_path, monkeypatch):
     ctx.state["analysis"] = validate_analysis({"summary": "does stuff"})
     orchestrator._plan(ctx, [])
     assert "ANALYSIS OF THE EXISTING SYSTEM" in seen["extra"] and "does stuff" in seen["extra"]
+
+
+# ------------------------------------------------------------------ priorities on requirements
+
+def test_norm_req_priority():
+    from proofline.spec import _norm_req, norm_priority
+    base = {"text": "t"}
+    assert _norm_req({**base, "priority": "MUST"}, 1)["priority"] == "must"
+    assert _norm_req({**base, "priority": " Could "}, 1)["priority"] == "could"
+    for bad in ("high", None, 3):
+        assert _norm_req({**base, "priority": bad}, 1)["priority"] == "should"
+    assert _norm_req(base, 1)["priority"] == "should"
+    assert norm_priority("nope") == "should"
+    assert _norm_req({**base, "why": "w" * 300}, 1)["why"] == "w" * 200
+    assert _norm_req({**base, "why": "  because  "}, 1)["why"] == "because"
+    assert _norm_req(base, 1)["why"] == ""
+
+
+def test_requirements_md_shows_priority():
+    from proofline.spec import requirements_md
+    md = requirements_md([{"id": "R1", "text": "t", "acceptance": [], "priority": "must", "why": "core"}], 1)
+    line = next(l for l in md.splitlines() if "R1" in l)
+    assert "[MUST]" in line and "core" in md
+
+
+def test_render_reqs_shows_priority():
+    from proofline.spec import render_reqs
+    assert "R1 [must]" in render_reqs([{"id": "R1", "text": "t", "priority": "must"}])
+    assert "R2 [should]" in render_reqs([{"id": "R2", "text": "t"}])
+
+
+def test_bullets_fallback_priority():
+    from proofline.spec import bullets_fallback
+    r = bullets_fallback("- a\n- b")["requirements"]
+    assert all(x["priority"] == "should" and x["why"] == "" for x in r)
+
+
+def test_diff_requirements_priority(tmp_path, monkeypatch):
+    from proofline import spec
+    reqs = [{"id": "R1", "text": "a", "acceptance": ["x"], "priority": "must", "why": "w"},
+            {"id": "R2", "text": "b", "acceptance": ["x"], "priority": "could", "why": ""}]
+
+    def fake(ctx, role, user, validate, tag, **kw):
+        return validate({"requirements": [
+            {"id": "R1", "status": "modified", "text": "a2", "acceptance": ["x"]},
+            {"id": "R3", "status": "added", "text": "c", "acceptance": ["x"], "priority": "MUST"},
+            {"id": "R4", "status": "added", "text": "d", "acceptance": ["x"]}]})
+    monkeypatch.setattr(spec, "ask_json", fake)
+    out = {r["id"]: r for r in spec.diff_requirements(Ctx(tmp_path), reqs, "cr", 2)["requirements"]}
+    assert out["R1"]["priority"] == "must"      # modified without a new priority keeps the old one
+    assert out["R2"]["priority"] == "could"     # dropped by the model: unchanged
+    assert out["R3"]["priority"] == "must" and out["R4"]["priority"] == "should"
+
+
+def test_analysis_questions_become_assumptions(tmp_path, monkeypatch):
+    ctx = Ctx(tmp_path)
+    (ctx.run_dir / "spec" / "brief.md").write_text("add a thing", encoding="utf-8")
+    ctx.state["analysis"] = {"questions": ["Q?"]}
+    monkeypatch.setattr(orchestrator, "make_requirements", lambda c, b, o: {
+        "requirements": [{"id": "R1", "text": "t", "acceptance": ["x"], "priority": "must", "why": ""}],
+        "assumptions": ["A1"]})
+    monkeypatch.setattr(orchestrator, "_overview", lambda c: "")
+    monkeypatch.setattr(orchestrator, "ask_human", lambda c: None)
+    orchestrator.phase_spec(ctx, None)
+    assert ctx.state["assumptions"] == ["A1", "Analysis question: Q?"]
+    assert "Analysis question: Q?" in (ctx.run_dir / "spec" / "requirements.v1.md").read_text()
