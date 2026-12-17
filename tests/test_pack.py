@@ -145,3 +145,12 @@ def test_one_long_note_cannot_wipe_the_others(tmp_path):
     out = notes.read(tmp_path, 1500)
     assert "- use pytest -q" in out
     assert max(len(ln) for ln in (tmp_path / "notes.md").read_text().splitlines()) <= notes.NOTE_MAX + 10
+
+
+
+def test_names_cannot_push_out_the_requirements(ctx):
+    ctx.state["tasks"] = [{"id": "T01", "produces": ["n" * 200] * 6}]
+    t = _task(title="t" * 400, steps="s " * 2000, new_files=["a" * 300 + ".py", "b" * 300 + ".py"], dep_ids=["T01"], produces=["p" * 200] * 6,
+              consumes=["c" * 200] * 6)
+    p = build(ctx, t, 2000)
+    assert "3-1 is 2" in p.text and "USE THESE EXACT NAMES" in p.text

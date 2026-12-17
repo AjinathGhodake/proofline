@@ -65,9 +65,9 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
     head = f"TASK: {_cap(str(t.get('title', '')), 400)}\n{_cap(str(t.get('steps', '')), budget_tokens // 3)}\n"
     if new:
         head += _cap(f"FILES THIS TASK CREATES (they do not exist yet): {', '.join(new)}\n", 600)
-    names = exact_names(ctx, t)
-    head += ("\n" + _cap(names, budget_tokens // 4)) if names else ""
     head += f"\nREQUIREMENTS AND ACCEPTANCE:\n{_cap(reqs, budget_tokens // 3)}\n"  # each part capped on its own, so the requirements always come through
+    names = exact_names(ctx, t)
+    head += ("\n" + _cap(names, budget_tokens // 4)) if names else ""  # after the requirements: the cap below cuts names first
     head = _cap(head, budget_tokens)  # a quarter of the budget in characters
     all_files = list(t.get("files") or []) + new
     rules = (agent_rules(ctx, all_files, task_text) or component_docs(ctx, all_files, task_text) or "")[:budget_tokens]
