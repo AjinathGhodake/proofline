@@ -688,3 +688,87 @@ def test_openings_name_the_checks_the_factory_runs(loop_env):
     ctx.tc.pop("typecheck")
     assert "type check: none;" in opening_message(ctx, loop_env.t, "tests/test_sub.py")
     assert '"action": "check"' in opening_message(ctx, loop_env.t, "tests/test_sub.py")
+
+
+# ---------------------------------------------------------------- find action and symbol read
+
+TS_SRC = ("export function generateTankPlan(a: number) {\n  return a * 2;\n}\n\n"
+          "export function total(xs: number[]) {\n  return xs.length;\n}\n")
+
+
+def _find_env(env, files=None):
+    from proofline.index import build
+    for rel, text in (files or {"a.ts": TS_SRC}).items():
+        (env.repo / rel).write_text(text)
+    env.ctx.index = build(env.repo, sorted(files or {"a.ts": 1}))
+    return env
+
+
+def _tool(env, **args):
+    from proofline.agent_tools import Action, Toolbox
+    tb = getattr(env, "_tb", None) or Toolbox(env.ctx, env.t, env.base, "tests/test_sub.py")
+    env._tb = tb
+    return tb.run(Action(args.pop("action"), args))
+
+
+def test_find_returns_definitions(loop_env):
+    _find_env(loop_env)
+    obs = _tool(loop_env, action="find", name="generateTankPlan")
+    assert obs.text.splitlines()[-1] == "a.ts:1-4 function generateTankPlan" and len(obs.text) <= 1500
+
+
+def test_find_text_search(loop_env):
+    _find_env(loop_env, {"a.ts": TS_SRC, "b.ts": "export function safePlanRevenue() {\n  return 1;\n}\n"})
+    obs = _tool(loop_env, action="find", text="safe plan revenue")
+    assert "b.ts" in obs.text and "safePlanRevenue" in obs.text and len(obs.text.splitlines()) <= 6
+
+
+def test_find_unknown_name(loop_env):
+    _find_env(loop_env)
+    obs = _tool(loop_env, action="find", name="generateTankPlans")
+    assert obs.text.startswith("no definition of generateTankPlans") and "generateTankPlan" in obs.text
+    assert _tool(loop_env, action="find", name="zzzqqq").text.startswith("no definition of zzzqqq")
+
+
+def test_find_without_index(loop_env):
+    loop_env.ctx.index = None
+    assert _tool(loop_env, action="find", name="x").text == "code index not available; use grep"
+
+
+def test_read_symbol(loop_env):
+    _find_env(loop_env)
+    obs = _tool(loop_env, action="read", path="a.ts", symbol="total")
+    assert obs.text.splitlines()[1:4] == ["   5| export function total(xs: number[]) {", "   6|   return xs.length;", "   7| }"]
+    assert "[read a.ts 5-7 of 7]" in obs.text.splitlines()[0]
+    assert "no definition" in _tool(loop_env, action="read", path="a.ts", symbol="nope").text
+    (loop_env.repo / ".env").write_text("A=1\n")
+    assert not _tool(loop_env, action="read", path=".env", symbol="A").ok
+
+
+def test_read_symbol_lists_duplicates_and_caps(loop_env):
+    dup = "export function dup() {\n  return 1;\n}\n\nexport function dup(a: number) {\n  return a;\n}\n"
+    big = "export function huge() {\n" + "  x;\n" * 300 + "}\n"
+    _find_env(loop_env, {"a.ts": dup, "big.ts": big})
+    text = _tool(loop_env, action="read", path="a.ts", symbol="dup").text
+    assert "1-4" in text and "5-7" in text and "start" in text and "  return" not in text
+    assert "6| " in _tool(loop_env, action="read", path="a.ts", symbol="dup", start=5, end=7).text
+    obs = _tool(loop_env, action="read", path="big.ts", symbol="huge")
+    assert len(obs.text.splitlines()) <= 203 and "more" in obs.text
+
+
+def test_symbol_lookup_follows_edits(loop_env):
+    _find_env(loop_env)
+    tb = _tool(loop_env, action="ls", dir=".") and loop_env._tb
+    (loop_env.repo / "a.ts").write_text("// pad\n// pad\n" + TS_SRC)
+    tb.changed.append("a.ts")
+    assert _tool(loop_env, action="find", name="total").text.splitlines()[-1] == "a.ts:7-9 function total"
+    assert "[read a.ts 7-9 of 9]" in _tool(loop_env, action="read", path="a.ts", symbol="total").text
+    (loop_env.repo / "c.ts").write_text("export function fresh() {\n  return 1;\n}\n")
+    tb.changed.append("c.ts")
+    assert "c.ts:1-3 function fresh" in _tool(loop_env, action="find", name="fresh").text
+
+
+def test_find_batches():
+    from proofline.agent_tools import parse_actions
+    acts = parse_actions('[{"action":"find","name":"a"},{"action":"read","path":"x"},{"action":"grep","pattern":"p"},{"action":"ls"}]')
+    assert [a.name for a in acts] == ["find", "read", "grep", "ls"]

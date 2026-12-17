@@ -142,3 +142,11 @@ def test_resume_rebuilds_the_index_from_the_reset_tree(tmp_path):
     o.phase_tasks(ctx, SimpleNamespace(drain=lambda: [], q=None))
     assert ctx.state["tasks"][0]["status"] == "pending"
     assert [s.name for s in ctx.index.symbols("calc.py")] == ["add"] and "scratch.py" not in ctx.index
+
+
+def test_definitions(tmp_path):
+    _w(tmp_path, "a.ts", "export function dup() {\n  return 1;\n}\n\nexport function dup(a) {\n  return a;\n}\n")
+    _w(tmp_path, "b.ts", "export function other() {\n  return 1;\n}\n")
+    idx = build(tmp_path, ["a.ts", "b.ts"])
+    assert [(p, s.start, s.end) for p, s in idx.definitions("dup")] == [("a.ts", 1, 4), ("a.ts", 5, 8)]
+    assert idx.definitions("nope") == []

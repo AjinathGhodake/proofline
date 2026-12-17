@@ -173,6 +173,9 @@ class Index:
     def symbols(self, path: str) -> list[Symbol]:
         return [Symbol(*s) for s in self.files.get(path, {}).get("symbols", [])]
 
+    def definitions(self, name: str) -> list[tuple[str, Symbol]]:
+        return [(f, s) for f in sorted(self.files) for s in self.symbols(f) if s.name == name]
+
     def symbol_names(self, path: str, limit: int = 25) -> list[str]:
         out: list[str] = []
         for s in self.symbols(path):

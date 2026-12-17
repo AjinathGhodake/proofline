@@ -12,13 +12,14 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from . import gates, notes
+from .index import MAX_BYTES, Symbol, _parse_symbols
 from .protocol import ParseError, extract_json, fuzzy_replace, safe_rel, strip_think
 from .toolchain import is_test_path
 from .util import trim_output
 from .worker import _green, env_hint, phantom_imports
 
-ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "check", "run", "plan", "note", "done", "stuck")
-BATCH_ACTIONS = ("read", "grep", "ls")
+ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "check", "find", "run", "plan", "note", "done", "stuck")
+BATCH_ACTIONS = ("read", "grep", "ls", "find")
 MAX_BATCH = 5
 READ_LINES = 200
 GREP_MAX = 50
@@ -74,7 +75,7 @@ def _batch_start(text: str, start: int = 0) -> int | None:
 
 
 def parse_actions(text: str, actions: tuple = ACTIONS) -> list[Action]:
-    """A single action object as parse_action reads it, or a JSON list of up to MAX_BATCH read/grep/ls actions."""
+    """A single action object as parse_action reads it, or a JSON list of up to MAX_BATCH read/grep/ls/find actions."""
     t = strip_think(text)
     k = _batch_start(t)
     if k is None:
@@ -87,9 +88,9 @@ def parse_actions(text: str, actions: tuple = ACTIONS) -> list[Action]:
         return [parse_action(text, actions)]
     names = [str(o.get("action")).strip().lower() if isinstance(o, dict) else "" for o in items]
     if not items or any(n not in BATCH_ACTIONS for n in names):
-        raise ParseError("a list of actions may hold only read, grep and ls; send edit, write, test, run, done one at a time")
+        raise ParseError("a list of actions may hold only read, grep, ls and find; send edit, write, test, run, done one at a time")
     if len(items) > MAX_BATCH:
-        raise ParseError(f"a list holds at most {MAX_BATCH} read, grep or ls actions; send fewer")
+        raise ParseError(f"a list holds at most {MAX_BATCH} read, grep, ls or find actions; send fewer")
     acts = [Action(n, {k2: v for k2, v in o.items() if k2 != "action"}) for n, o in zip(names, items)]
     extra = _count_actions(t[end:])
     if extra:
@@ -203,6 +204,14 @@ def _numbered(lines: list[str], first: int) -> str:
     return "\n".join(f"{first + i:4d}| {ln[:300]}" for i, ln in enumerate(lines))
 
 
+def _split_terms(ident: str) -> list[str]:
+    return [p.lower() for p in re.findall(r"[A-Z]+(?![a-z])|[A-Z]?[a-z]+|\d+", ident)]
+
+
+def _clip_find(text: str, cap: int = 1500) -> str:
+    return text if len(text) <= cap else text[:cap].rsplit("\n", 1)[0]
+
+
 def _squash(s: str) -> str:
     return re.sub(r"\s+", " ", s).strip()
 
@@ -311,6 +320,17 @@ class Toolbox:
                 return self._bad(f"{p} does not exist yet: this task creates it (after the acceptance test has run red)")
             return self._bad(f"{p} does not exist (use ls or grep to find the right path)")
         lines = f.read_text(encoding="utf-8", errors="replace").splitlines()
+        if args.get("symbol"):
+            sym = str(args["symbol"])
+            defs = [s for s in self._live_symbols(p) if s.name == sym]
+            if not defs:
+                return self._bad(f"no definition of {sym} in {p}; use find to locate it")
+            if len(defs) > 1 and args.get("start") in (None, ""):
+                rows = "\n".join(f"{s.start}-{s.end} {s.kind} {s.name}" for s in defs)
+                return self._bad(f"{sym} is defined {len(defs)} times in {p}:\n{rows}\n"
+                                 "read again with \"start\" and \"end\" from one of these")
+            if args.get("start") in (None, ""):
+                args = {**args, "start": defs[0].start, "end": defs[0].end}
         start = max(1, int(args.get("start") or 1))
         last = args.get("end")
         stop = min(int(last), start - 1 + READ_LINES) if last not in (None, "") else start - 1 + READ_LINES
@@ -321,6 +341,45 @@ class Toolbox:
         header = f"[read {p} {start}-{end} of {len(lines)}]"
         more = f"\n[more: read again with \"start\": {end + 1}]" if end < len(lines) else ""
         return Observation(header + "\n" + _numbered(chunk, start) + more, header=header)
+
+    def _live_symbols(self, p: str) -> list[Symbol]:
+        """Symbols of one file parsed from disk now, so line ranges stay right after the model's edits."""
+        f = Path(self.ctx.root) / p
+        try:
+            if f.stat().st_size > MAX_BYTES:
+                return []
+            text = f.read_bytes().decode("utf-8")
+            last = len(text.splitlines())  # the index's last symbol ends one line past a file's final newline
+            return [s._replace(end=max(s.start, min(s.end, last))) for s in _parse_symbols(text, f.suffix.lower())]
+        except (OSError, UnicodeDecodeError):
+            return []
+
+    def _find(self, args: dict) -> Observation:
+        idx = getattr(self.ctx, "index", None)
+        if idx is None:
+            return Observation("code index not available; use grep")
+        name, text = str(args.get("name") or "").strip(), str(args.get("text") or "").strip()
+        if not name and not text:
+            return self._bad("'name' (a function or class name) or 'text' (words to search for) is required")
+        mine = [c for c in self.changed if c not in idx.files]  # files this run created are not in the index
+        if name:
+            paths = sorted({f for f, _s in idx.definitions(name)} | set(self.changed))
+            rows = [f"{f}:{s.start}-{s.end} {s.kind} {s.name}" for f in paths
+                    for s in self._live_symbols(f) if s.name == name]
+            if rows:
+                return Observation(_clip_find("\n".join(rows[:10])))
+            names = {s.name for f in idx.files for s in idx.symbols(f)}
+            for f in mine:
+                names |= {s.name for s in self._live_symbols(f)}
+            close = difflib.get_close_matches(name, sorted(names), n=3, cutoff=0.6)
+            return Observation(f"no definition of {name}" + (f"; closest names: {', '.join(close)}" if close else ""))
+        terms = {t.lower() for t in re.findall(r"[A-Za-z0-9]+", text)}
+        out = []
+        for f, _score in idx.search(text, 5):
+            ranked = sorted(self._live_symbols(f), key=lambda s: -len(terms & {t for t in _split_terms(s.name)}))
+            hit = [f"{s.name} ({s.start}-{s.end})" for s in ranked if terms & set(_split_terms(s.name))][:3]
+            out.append(f"{f}: {', '.join(hit) or '(no matching symbol)'}")
+        return Observation(_clip_find("\n".join(out)) if out else f"nothing in the index matches {text!r}; try grep")
 
     def _grep(self, args: dict) -> Observation:
         pat = str(args.get("pattern") or "")
