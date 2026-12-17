@@ -501,6 +501,18 @@ def _generator_problem(cmd: str, res) -> str:
             "make the schema change in smaller steps")
 
 
+def unjournaled_files(root, m: dict) -> list[str]:
+    """The .sql files in a setup's migrations folder that its journal does not list (Drizzle never applies them)."""
+    out, journal = str(m.get("out") or "").strip("/"), str(m.get("journal") or "")
+    try:
+        entries = json.loads((Path(root) / journal).read_text(encoding="utf-8")).get("entries")
+        tags = {e.get("tag") for e in entries if isinstance(e, dict)} if isinstance(entries, list) else set()
+    except (OSError, ValueError, AttributeError):
+        tags = set()
+    folder = Path(root) / out
+    return [f"{out}/{f.name}" for f in sorted(folder.glob("*.sql")) if f.stem not in tags] if folder.is_dir() else []
+
+
 def migration_problems(ctx, base: str) -> list[str]:
     """Drizzle: a migration .sql the journal does not list is never applied, and a schema change without its generated
     migration breaks the next deploy. Runs the generator to see, and always leaves the migrations folder as it found it."""
@@ -508,18 +520,14 @@ def migration_problems(ctx, base: str) -> list[str]:
     if not setups:
         return []
     problems: list[str] = []
-    changed = None
+    changed = changed_sql = None
     for m in setups:
         out, cmd, journal = str(m.get("out") or "").strip("/"), str(m.get("cmd") or ""), str(m.get("journal") or "")
         folder = Path(ctx.root) / out
-        try:
-            entries = json.loads((Path(ctx.root) / journal).read_text(encoding="utf-8")).get("entries")
-            tags = {e.get("tag") for e in entries if isinstance(e, dict)} if isinstance(entries, list) else set()
-        except (OSError, ValueError, AttributeError):
-            tags = set()
-        for f in sorted(folder.glob("*.sql")) if folder.is_dir() else []:
-            if f.stem not in tags:
-                p = f"{out}/{f.name}"
+        if changed_sql is None:
+            changed_sql = {p for st, p in ctx.git.name_status(base) if st in "AM"}
+        for p in unjournaled_files(ctx.root, m):
+            if p in changed_sql:
                 problems.append(f'{p} is not listed in {journal}, so Drizzle never applies it: delete it with '
                                 f'"git rm {p}" and create migrations with "{cmd}"')
         if not cmd:

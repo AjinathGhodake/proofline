@@ -223,6 +223,7 @@ def test_glob_schema_value_still_triggers_drift(tmp_path):
 def test_non_list_journal_entries_count_as_none(tmp_path):
     e = _setup(tmp_path)
     _w(e.repo / "drizzle/meta/_journal.json", json.dumps({"entries": {"tag": "0000_init"}}))
+    _w(e.repo / "drizzle/0000_init.sql", "CREATE TABLE t (id int, x int);")  # modified, so the gate looks at it
     probs = gates.migration_problems(e.ctx, e.base)
     assert len(probs) == 1 and "0000_init.sql is not listed" in probs[0]
 
@@ -272,3 +273,27 @@ def test_pipeline_worker_gates_unjournaled_migrations(loop_env):  # noqa: F811
     assert worker._run(ctx, t, base, [], time.time() + 600) == "blocked"
     ev = loop_env.events("task.attempt_failed")
     assert [e["reason"] for e in ev] == ["migrations"] and "git rm drizzle/0001_hand.sql" in ev[0]["detail"][0]
+
+
+def test_unjournaled_file_already_in_the_base_is_not_a_gate_problem(tmp_path):
+    e = _setup(tmp_path)
+    _w(e.repo / "drizzle/0001_old.sql", "ALTER TABLE t ADD b int;")
+    _git(e.repo, "add", "-A")
+    _git(e.repo, "commit", "-qm", "old broken file")
+    base = e.ctx.git.head()
+    assert gates.migration_problems(e.ctx, base) == []
+    assert gates.unjournaled_files(e.repo, e.ctx.tc["migrations"][0]) == ["drizzle/0001_old.sql"]
+    _w(e.repo / "drizzle/0002_new.sql", "ALTER TABLE t ADD c int;")
+    probs = gates.migration_problems(e.ctx, base)
+    assert len(probs) == 1 and probs[0].startswith("drizzle/0002_new.sql is not listed")
+
+
+def test_checks_line_lists_known_broken_unjournaled_files(tmp_path):
+    from proofline.agent_context import checks_line
+    e = _setup(tmp_path)
+    e.ctx.tc.update(typecheck="", test="", test_one="")
+    assert "Known broken" not in checks_line(e.ctx, "tests/test_x.py")
+    _w(e.repo / "drizzle/0001_old.sql", "ALTER TABLE t ADD b int;")
+    line = checks_line(e.ctx, "tests/test_x.py")
+    assert (" Known broken (not in the journal, Drizzle never applies them): drizzle/0001_old.sql; if your task changes the "
+            f'database, remove them with "git rm <path>" and run "{sys.executable} gen.py".') in line
