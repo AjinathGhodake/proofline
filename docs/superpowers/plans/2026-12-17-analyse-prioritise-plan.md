@@ -154,3 +154,59 @@
 - [ ] Fast-forward `~/workspace/proofline-ef`. Run the Haiku-only config (`factory.ladder-weak.yaml`) with `ask.wait_s: 0` on Tankwise.
 - [ ] Check that `spec/analysis.md` exists, the requirements have priorities, tasks run must-first, and the report has the Priorities section.
 - [ ] Copy the bench row back, commit and push.
+
+---
+
+## Addendum (Aj, 2026-12-17): spec and plan as .md files, if they raise accuracy
+
+Aj: "create .md file of spec and planner if it increase the accuracy". Claude's call: the files help people review the run; for accuracy, what counts is the content that reaches each task's prompt. That means a shared design, so tasks agree on names and shapes, and exact interfaces per task, so a weak model doesn't guess. Both are added below and measured on the benchmark (Task 6 in the controller check now compares pass rate with the previous Haiku-only run).
+
+### Task 7: Design doc shared by every task
+
+**Files:**
+- Create: `proofline/design.py`, `proofline/prompts/design.md`
+- Modify: `proofline/orchestrator.py` (after priority alignment, before planning: `phase_plan` starts with the design when `st.get("design")` is missing), `proofline/pack.py` (the design goes in the pack's stable prefix), `proofline/agent_context.py` (the same in `opening_message` for the default worker)
+- Test: `tests/test_design.py`
+
+**Interfaces:**
+- Produces:
+  - `make_design(ctx, reqs: list[dict], analysis_text: str) -> dict` with keys `decisions` (≤ 10 strings), `data` (≤ 10 `{"name","shape"}`), `interfaces` (≤ 25 `{"name","kind","signature","file"}`, where `kind` is one of `function|endpoint|component|type|table`) and `conventions` (≤ 8 strings). Every string is ≤ 300 chars.
+  - `design_md(d: dict) -> str` (≤ 6,000 chars; sections `## Decisions`, `## Data`, `## Interfaces`, `## Conventions`).
+  - State `st["design"]`, file `run_dir/spec/design.md`, events `design.done` and `design.fallback`. On `Invalid`, the design is empty and the run continues.
+- Consumes: `spec.ask_json(ctx, "plan", ...)`, the prioritised requirements and `analysis_md`.
+
+- [ ] Step 1: failing tests:
+  - `test_validate_design_caps`.
+  - `test_design_fallback_empty_on_invalid`.
+  - `test_design_md_sections`.
+  - `test_design_in_pack_prefix_is_stable`: two tasks' packs share the same prefix, which contains the design text.
+  - `test_design_not_regenerated_on_resume`.
+- [ ] Step 2: run them; they fail.
+- [ ] Step 3: implement. The prompt tells the model to reuse names that already exist in the repo (from the analysis) and to invent new names only for new things.
+- [ ] Step 4: run the tests and the full suite; commit `"Design doc: one shared set of decisions, data shapes and interface names for every task"`.
+
+### Task 8: plan.md with exact interfaces per task
+
+**Files:**
+- Modify: `proofline/spec.py` (`plan_tasks` validation keeps `consumes` / `produces`; new `plan_md`), `proofline/prompts/plan.md` (it receives the design and asks for `consumes` / `produces` per task, using design interface names), `proofline/orchestrator.py` (writes `run_dir/spec/plan.md` next to `tasks.json`, and rewrites it when tasks are added or split), `proofline/pack.py` and `proofline/agent_context.py` (the task part shows `USE THESE EXACT NAMES` with consumes/produces), `proofline/oneshot.py` prompt input (same block)
+- Test: `tests/test_plan_md.py`
+
+**Interfaces:**
+- Produces:
+  - Task fields `consumes: list[str]` and `produces: list[str]`, each ≤ 6 entries of ≤ 200 chars. Missing means `[]`.
+  - `plan_md(tasks: list[dict], reqs: list[dict]) -> str`: one section per task with id, priority (and `promoted_from`), title, requirement ids, files, new files, test file, deps, consumes, produces and steps.
+  - A non-blocking `interfaces.missing` event after a task passes, listing `produces` names not found in the task's diff. It is logged only; gates are unchanged.
+
+- [ ] Step 1: failing tests:
+  - `test_plan_tasks_keeps_interfaces_capped`.
+  - `test_plan_md_sections`: it contains `### T01 [MUST]`, `Consumes:` and `Produces:`.
+  - `test_task_context_lists_exact_names`: the pack task part and the default opening both contain `USE THESE EXACT NAMES` and the names.
+  - `test_interfaces_missing_event_is_non_blocking`: a passed task whose diff lacks a produced name still passes and emits the event.
+  - `test_old_tasks_without_interfaces`.
+- [ ] Step 2: run them; they fail.
+- [ ] Step 3: implement.
+- [ ] Step 4: run the tests and the full suite; commit `"plan.md and exact consumes/produces names per task, shown to the worker"`.
+
+### Task 6 (controller), extended
+
+Run the Haiku-only benchmark once on the finished branch. Compare tasks passed, cost per passed task and `interfaces.missing` counts against "Ladder weak b" (the run before these features). Report whether accuracy went up. Revert neither feature on a single run's result; report it and let Aj decide.
