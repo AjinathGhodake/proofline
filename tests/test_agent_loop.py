@@ -923,3 +923,46 @@ def test_find_batches():
     from proofline.agent_tools import parse_actions
     acts = parse_actions('[{"action":"find","name":"a"},{"action":"read","path":"x"},{"action":"grep","pattern":"p"},{"action":"ls"}]')
     assert [a.name for a in acts] == ["find", "read", "grep", "ls"]
+
+
+def ls():
+    return act(action="ls")
+
+
+def test_budget_hint_in_last_five_steps(loop_env):
+    loop_env.ctx.cfg["tasks"]["max_steps"] = 8
+    loop_env.script([ls()] * 3 + happy())
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    obs = loop_env.observations()
+    assert "4 steps left" in obs[3]
+    assert not any("steps left" in o for o in obs[:2])
+
+
+def test_wander_guard_fires_once(loop_env):
+    loop_env.ctx.cfg["tasks"]["max_steps"] = 10
+    loop_env.script([ls()] * 6 + happy())
+    run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
+    assert len([o for o in loop_env.observations() if "stop exploring" in o]) == 1
+    assert len(loop_env.events("hook.wander_guard")) == 1
+
+
+def test_pre_task_and_post_task_hooks_run(loop_env):
+    from proofline import worker
+    calls = []
+    loop_env.ctx.hooks.add("pre_task", lambda c, t: calls.append("pre"))
+    loop_env.ctx.hooks.add("post_task", lambda c, t, status: calls.append("post:" + status))
+    loop_env.ctx.cfg["tasks"]["worker"] = "agent"
+    loop_env.ctx.state["hard_stop"] = far_future() + 3600
+    loop_env.script(happy())
+    assert worker.run_task(loop_env.ctx, loop_env.t) == "passed"
+    assert calls == ["pre", "post:passed"]
+
+
+def test_pre_action_block_reaches_the_model(loop_env):
+    from proofline.hooks import Hooks
+    cfg = deep_merge(loop_env.ctx.cfg, {"hooks": [{"event": "pre_action", "match": "^edit$", "cmd": "echo frozen >&2; exit 2"}]})
+    loop_env.ctx.hooks = Hooks(cfg)
+    loop_env.script([write_test_action(SUB_TEST), run_test(), edit_add_subtract(), stuck("frozen")])
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "blocked"
+    assert "frozen" in loop_env.observations()[2]
+    assert (loop_env.repo / "calc.py").read_text() == CALC

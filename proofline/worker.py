@@ -388,6 +388,17 @@ def _restore(ctx, base: str, snapshot: dict | None):
 
 
 def run_task(ctx, t: dict) -> str:
+    """Runs the task; post_task hooks see the status it returns ("error" if an exception escapes)."""
+    from . import hooks
+    status = "error"
+    try:
+        status = _run_task(ctx, t, hooks.get(ctx))
+        return status
+    finally:
+        hooks.get(ctx).post_task(ctx, t, status)
+
+
+def _run_task(ctx, t: dict, H) -> str:
     cfg = ctx.cfg["tasks"]
     start = time.time()
     deadline = min(start + float(cfg["max_minutes"]) * 60, ctx.final_gate_at())
@@ -398,6 +409,7 @@ def run_task(ctx, t: dict) -> str:
     ctx.state["current_task"] = t["id"]
     ctx.save()
     ctx.ev.emit("task.start", task=t["id"], title=t["title"], reqs=t["req_ids"], files=t["files"] + t["new_files"])
+    H.pre_task(ctx, t)
     kws = keywords(t["title"] + " " + t["steps"])
     try:
         if cfg.get("worker", "agent") in ("agent", "ladder"):

@@ -5,7 +5,7 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import gates
+from . import gates, hooks
 from .agent_context import _helpers, _package_dir, _read, compact, opening_message, project_docs
 from .agent_tools import ACTIONS, Observation, Toolbox, first_action_end, parse_actions
 from .llm import DeadlineHit, LLMError
@@ -234,7 +234,14 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
     pin = t.get("start_after")  # kept until the attempt ends, so a resume after a crash starts on the same model
     models: list[str] = []
     st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False, "prompt_tokens": 0,
-          "reviews": t.get("review_rounds_used", 0) if ladder else 0}
+          "reviews": t.get("review_rounds_used", 0) if ladder else 0, "max_steps": max_steps,
+          "changed": tb.changed, "test_file": test_file}
+    H = hooks.get(ctx)
+
+    def act_with_hooks(b):
+        """One tool action between the pre_action and post_action hooks; a pre_action block replaces the run."""
+        o = H.pre_action(ctx, t, b, st)
+        return H.post_action(ctx, t, b, o if o is not None else tb.run(b), st)
     actions = ACTIONS if ladder else tuple(x for x in ACTIONS if x != "note")  # only the ladder reads run notes
     invalid = 0
     refused: dict[tuple, int] = {}
@@ -318,7 +325,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                 ran = [{"action": b.name, **b.args} for b in batch]
                 messages[-1]["content"] = json.dumps(ran, ensure_ascii=False)
                 action, args = "+".join(b.name for b in batch), json.dumps(ran, ensure_ascii=False)[:200]
-                parts = [tb.run(b) for b in batch]
+                parts = [act_with_hooks(b) for b in batch]
                 header = " ".join(o.header or o.text.splitlines()[0][:120] for o in parts)  # the line a cleared result keeps
                 obs = Observation(header + "\n\n" + "\n\n".join(o.text for o in parts), ok=all(o.ok for o in parts),
                                   header=header)
@@ -366,7 +373,7 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                     header = f"[done refused: {g.reason}]"
                     obs = Observation(f"{header}\n{g.feedback}\nFix this, then call done again.", ok=False, header=header)
                 else:
-                    obs = tb.run(a)
+                    obs = act_with_hooks(a)
                     if not obs.ok and a.name in ("edit", "write", "run"):
                         ctx.ev.emit("agent.refused", task=tid, action=a.name, why=obs.text.splitlines()[0][:300])
                         key = (a.name, str(a.args.get("path") or a.args.get("cmd")), str(a.args.get("old") or "").strip())

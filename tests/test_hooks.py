@@ -91,3 +91,12 @@ def test_unknown_event_entry_ignored(tmp_path):
 
 def test_get_without_hooks_attr():
     assert hooks.get(object()).pre_action(object(), T, Action("edit", {}), {}) is None
+
+
+def test_builtins_chain_and_non_observation_is_ignored(tmp_path):
+    ctx = _Ctx(tmp_path, [])
+    ctx.hooks.add("post_action", lambda c, t, a, obs, st: Observation(obs.text + "\nA"))
+    ctx.hooks.add("post_action", lambda c, t, a, obs, st: obs.text + "\nB")  # a str: ignored, reported
+    ctx.hooks.add("post_action", lambda c, t, a, obs, st: Observation(obs.text + "\nC"))
+    out = ctx.hooks.post_action(ctx, T, Action("edit", {}), Observation("ok"), {})
+    assert out.text == "ok\nA\nC" and len(_errors(ctx)) == 1
