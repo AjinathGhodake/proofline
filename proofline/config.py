@@ -110,6 +110,7 @@ DEFAULTS = {
             "deploy_url": None,
         },
     },
+    "hooks": [],                    # shell hooks: {event, match?, cmd, timeout_s?}; see hooks.py
     "spec": {"must_share": 0.4},    # at most this share of requirements may be "must"; 0 turns the cap off
     "ask": {"wait_s": 0},           # >0: after the spec, ask a person to confirm the assumptions, wait this long
     "browser": {                    # final-gate browser check; off unless url is set

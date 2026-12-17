@@ -17,6 +17,7 @@ from .design import design_md, make_design
 from .config import hard_stop_ts
 from .cr import CRWatcher, sha_short
 from .evidence import Evidence
+from .hooks import Hooks
 from .llm import LLM
 from .protocol import extract_json
 from .index import Index, build as build_index
@@ -79,6 +80,7 @@ def release_dependants(tasks: list[dict], tid: str) -> list[str]:
 class Ctx:
     def __init__(self, cfg: dict):
         self.cfg = cfg
+        self.hooks = Hooks(cfg)
         self.root = Path(cfg["run"]["repo"])
         self.run_dir = Path(cfg["run"]["run_dir"])
         self.run_dir.mkdir(parents=True, exist_ok=True)
