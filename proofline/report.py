@@ -9,6 +9,7 @@ import stat
 from pathlib import Path
 
 from .evidence import verify_chain
+from .spec import PRIORITIES, norm_priority
 from .util import clock, read_json, sha256_file, write_json
 
 STATUS_ICON = {"passed": "✅", "already-satisfied": "☑️", "blocked": "⛔", "pending": "…", "running": "▶",
@@ -33,6 +34,19 @@ def _jsonl(path: Path) -> list[dict]:
         except json.JSONDecodeError:
             continue
     return out
+
+
+def _priorities(st: dict, live: list[dict]) -> dict:
+    """Requirements per tier; delivered = every live task linked to it passed (none linked = not delivered)."""
+    out = {p: {"total": 0, "passed": 0} for p in PRIORITIES}
+    for q in st.get("requirements", []):
+        if q.get("status") == "removed":
+            continue
+        linked = [t for t in live if q["id"] in (t.get("req_ids") or [])]
+        tier = out[norm_priority(q.get("priority"))]
+        tier["total"] += 1
+        tier["passed"] += bool(linked) and all(t["status"] in ("passed", "already-satisfied") for t in linked)
+    return out | {"confirmed": st.get("priorities_confirmed") is True}
 
 
 def build(ctx_like, final: dict | None = None, events_path: Path | None = None) -> dict:
@@ -89,6 +103,7 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
         "requirements": st.get("requirements", []), "req_version": st.get("req_version", 1),
         "requirement_history": st.get("req_history", []),
         "assumptions": st.get("assumptions", []),
+        "priorities": _priorities(st, live),
         "tasks": [{k: t.get(k) for k in ("id", "title", "req_ids", "status", "attempts", "commit", "tests_added",
                                           "test_result", "notes", "cr_version", "kind", "started_at", "finished_at")}
                   | _loop_use(t) for t in tasks],
@@ -141,6 +156,9 @@ def render_md(r: dict) -> str:
     L += ["## Tests", f"- Baseline: {b.get('passed')} passed, {b.get('failed')} failed, {b.get('errors')} errors (`{b.get('cmd')}`)",
           f"- Final: {f.get('passed')} passed, {f.get('failed')} failed, {f.get('errors')} errors" if f else "- Final: not run",
           f"- New failures vs baseline: {len(r['regressions'])}", ""]
+    pr = r.get("priorities") or {}
+    L += ["## Priorities", *[f"{k.upper()} {pr[k]['passed']}/{pr[k]['total']} delivered" for k in PRIORITIES if k in pr],
+          f"Priorities confirmed by a person: {'yes' if pr.get('confirmed') else 'no'}", ""]
     L += ["## Requirements → tasks → commits", "| Req | Task | Status | Commit | Tests | Steps | Models |",
           "|---|---|---|---|---|---|---|"]
     for t in r["tasks"]:
@@ -228,6 +246,9 @@ def render_html(r: dict) -> str:
                  f"<p>Modified: {_e(', '.join(imp.get('modified', [])) or '–')} · Added: {_e(', '.join(imp.get('added', [])) or '–')} · "
                  f"Removed: {_e(', '.join(imp.get('removed', [])) or '–')} · Stale tasks: {_e(', '.join(imp.get('stale_tasks', [])) or '–')} · "
                  f"New tasks: {_e(', '.join(imp.get('new_tasks', [])) or '–')}</p></div>")
+    pr = r.get("priorities") or {}
+    H.append("<h2>Priorities</h2><ul>" + "".join(f"<li>{k.upper()} {pr[k]['passed']}/{pr[k]['total']} delivered</li>" for k in PRIORITIES if k in pr)
+             + f"</ul><p class=muted>Priorities confirmed by a person: {'yes' if pr.get('confirmed') else 'no'}</p>")
     H.append("<h2>Traceability: requirement → task → commit → test</h2><table><tr><th>Req</th><th>Task</th><th>Status</th><th>Attempts</th><th>Commit</th><th>Acceptance test</th><th>Result</th><th>Steps</th><th>Models</th></tr>")
     for t in r["tasks"]:
         H.append(f"<tr><td>{_e(','.join(t['req_ids'] or []))}</td><td>{_e(t['id'])} {_e(t['title'])}"
