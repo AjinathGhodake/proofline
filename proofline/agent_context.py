@@ -126,6 +126,16 @@ NOTE_ACTION = ('- {"action": "note", "text": "tests run with pytest -q"}   save 
                'should know (a command that works, a trap in this repo); not a status update\n')
 
 
+SCOUT_ACTION = ('- {"action": "scout", "question": "where is the tank plan validated, and what calls it?"}   ask a helper that '
+                'only reads the repo (it cannot change anything); it explores on its own, not using your steps, and its short '
+                'answer stays in your notes. Use it for one narrow question instead of reading many files yourself\n')
+
+
+def scout_action(ctx) -> str:
+    """The scout line for the opening message; "" when tasks.scouts_per_attempt is 0."""
+    return SCOUT_ACTION if int(ctx.cfg["tasks"].get("scouts_per_attempt") or 0) > 0 else ""
+
+
 def checks_line(ctx, test_file: str) -> str:
     return (f"CHECKS THE FACTORY RUNS: type check: {ctx.tc.get('typecheck') or 'none'}; "
             f"tests: {test_one_cmd(ctx.tc, [test_file]) or '(use the test action)'}\n")
@@ -191,7 +201,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                              if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
                   helpers=help_txt, docs=(f"{design}\n" if design else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules, run_tests=run_tests_line(ctx, t),
-                  guidance=guidance, history=history, note_action="", checks=checks_line(ctx, test_file))
+                  guidance=guidance, history=history, note_action="", scout_action=scout_action(ctx), checks=checks_line(ctx, test_file))
 
 
 def opening_from_pack(ctx, t: dict, test_file: str, pack, why: str = "") -> str:
@@ -208,7 +218,7 @@ def opening_from_pack(ctx, t: dict, test_file: str, pack, why: str = "") -> str:
                    if new else ""), test_file=test_file,
         test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=above, helpers=above,
         docs=above, repo_map="(use ls and grep)", rules="", run_tests=run_tests_line(ctx, t), guidance="", history="", note_action=NOTE_ACTION,
-        checks=checks_line(ctx, test_file))
+        scout_action=scout_action(ctx), checks=checks_line(ctx, test_file))
     if why:
         text += "\n\nThe previous rung failed because: " + " ".join(str(why).split())[:300] + "\n"
     return text

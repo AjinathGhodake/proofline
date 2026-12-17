@@ -11,6 +11,7 @@ from .agent_tools import ACTIONS, Observation, Toolbox, first_action_end, parse_
 from .llm import DeadlineHit, LLMError
 from .protocol import ParseError
 from .spec import Invalid, ask_json, prompt, system
+from .subagent import run_scout
 from .toolchain import is_test_path
 from .util import trim_output, write_json
 from .worker import TEST_CASE, TaskTimeout, _check_time, _finish, _green, _reqs_for, _restore, commit_message, env_hint, guess_test_file
@@ -235,14 +236,33 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
     models: list[str] = []
     st = {"step": 0, "last_gate": "", "last_fail": "", "ended": "", "recorded": False, "prompt_tokens": 0,
           "reviews": t.get("review_rounds_used", 0) if ladder else 0, "max_steps": max_steps,
-          "changed": tb.changed, "test_file": test_file}
+          "changed": tb.changed, "test_file": test_file, "scouts": 0}
     H = hooks.get(ctx)
 
     def act_with_hooks(b):
         """One tool action between the pre_action and post_action hooks; a pre_action block replaces the run."""
         o = H.pre_action(ctx, t, b, st)
         return H.post_action(ctx, t, b, o if o is not None else tb.run(b), st)
-    actions = ACTIONS if ladder else tuple(x for x in ACTIONS if x != "note")  # only the ladder reads run notes
+    scouts_max = int(tcfg.get("scouts_per_attempt") or 0)
+    actions = tuple(x for x in ACTIONS if (ladder or x != "note") and (scouts_max or x != "scout"))  # only the ladder reads run notes
+    pinned = False  # the observation being built is a scout answer: kept whole by compact()
+
+    def scout(b):
+        """A scout between the same hooks as a tool action (its own child steps get none). A pre_action block or the
+        per-attempt cap costs the parent this turn but starts no scout."""
+        blocked = H.pre_action(ctx, t, b, st)
+        question = str(b.args.get("question") or "").strip()
+        if blocked is not None:
+            o = blocked
+        elif not question:
+            o = Observation('[scout refused]\nsend {"action": "scout", "question": "..."} with a question', ok=False)
+        elif st["scouts"] >= scouts_max:
+            o = Observation(f"[scout refused]\nno scouts left: this attempt used all {scouts_max}; read the code yourself", ok=False)
+        else:
+            st["scouts"] += 1
+            o, tokens = run_scout(ctx, t, tb, question, f"{tid}-a{attempt_no}-scout{st['scouts']}")
+            st["prompt_tokens"] += tokens
+        return H.post_action(ctx, t, b, o, st), blocked is None and o.ok  # only an answer is ok
     invalid = 0
     refused: dict[tuple, int] = {}
 
@@ -372,6 +392,8 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                         return end("blocked", st["ended"])
                     header = f"[done refused: {g.reason}]"
                     obs = Observation(f"{header}\n{g.feedback}\nFix this, then call done again.", ok=False, header=header)
+                elif a.name == "scout":
+                    obs, pinned = scout(a)
                 else:
                     obs = act_with_hooks(a)
                     if not obs.ok and a.name in ("edit", "write", "run"):
@@ -392,7 +414,8 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                 st["last_fail"] = " ".join(" ".join(obs.text.splitlines()[:3]).split())[:300]
             if tb.todo and action != "plan":
                 obs.text += "\n[your plan]\n" + "\n".join(f"- {x}" for x in tb.todo)
-            messages.append({"role": "user", "content": obs.text})
+            messages.append({"role": "user", "content": obs.text, **({"pin": True} if pinned else {})})
+            pinned = False
             logged(rep, action, args, obs.ok, len(obs.text))
         _restore(ctx, base, None)
         st["ended"] = (f"step budget used up after {st['step']} steps; last failure: "

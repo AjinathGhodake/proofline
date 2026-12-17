@@ -91,6 +91,9 @@ DEFAULTS = {
                                     # are cleared in one pass down to 60% of it (0 = clear them only when context_tokens is passed)
         "max_task_tokens": None,    # agent worker: an attempt ends ("task token cap") once its calls' summed prompt tokens
                                     # pass this; under the ladder worker that escalates to the next rung. None = no cap
+        "scout_steps": 8,           # agent worker: model turns a scout (read-only child loop on role fast) may take
+        "scouts_per_attempt": 3,    # agent worker: scouts one task attempt may start; 0 = the scout action is not offered
+        "scout_first": False,       # reserved: start every attempt with a scout
         "agent_commands": ["git status", "git diff", "git log", "tsc --noEmit", "pnpm exec tsc", "npx tsc",
                            "python -m py_compile"],   # extra command prefixes the agent's `run` action may use
     },

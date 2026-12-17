@@ -19,7 +19,7 @@ from .toolchain import is_test_path
 from .util import trim_output
 from .worker import _green, env_hint, phantom_imports
 
-ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "check", "find", "run", "plan", "note", "done", "stuck")
+ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "check", "find", "run", "plan", "note", "done", "stuck", "scout")
 BATCH_ACTIONS = ("read", "grep", "ls", "find")
 MAX_BATCH = 5
 READ_LINES = 200
@@ -281,7 +281,7 @@ class Toolbox:
     # -- dispatch
     def run(self, a: Action) -> Observation:
         fn = getattr(self, "_" + a.name, None)
-        if a.name not in ACTIONS or a.name in ("done", "stuck") or fn is None:
+        if a.name not in ACTIONS or a.name in ("done", "stuck", "scout") or fn is None:
             raise ValueError(f"Toolbox does not handle {a.name!r}")
         try:
             return fn(a.args)
