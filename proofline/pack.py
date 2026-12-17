@@ -41,7 +41,7 @@ def _prefix(ctx, budget_tokens: int) -> str:
         docs = docs[:cap] + "\n[cut: read the files for the rest]"
     run_dir = getattr(ctx, "run_dir", None)
     lessons = notes.read(run_dir, min(NOTES_TOKENS, budget_tokens // 8)) if run_dir else ""
-    mem = memory.block(getattr(ctx, "cfg", None) or {})
+    mem = memory.block(getattr(ctx, "cfg", None) or {}, budget_tokens // 8)
     text = f"PROJECT DOCS:\n{docs}\n\n{mem}RUN NOTES (lessons from earlier tasks in this run):\n{lessons or '(none yet)'}\n\n"
     text = text[:budget_tokens * 2]  # never more than half the budget; the rule depends on the budget only
     design = design_text(ctx)[:budget_tokens]  # a quarter of the budget in characters; prepended after the cut so the run notes survive

@@ -17,19 +17,20 @@ def path(cfg) -> Path | None:
     return Path(m["dir"]).expanduser() / str(key)
 
 
-def load(cfg) -> str:
+def load(cfg, cap_tokens: int | None = None) -> str:
+    """The memory notes, capped at memory.tokens (or less when the caller's budget is small). A corrupt file reads as empty."""
     p = path(cfg)
     if p is None:
         return ""
     try:
-        return notes.read(p, int(cfg["memory"].get("tokens", 800)))
-    except OSError:
+        return notes.read(p, min(int(cfg["memory"].get("tokens", 800)), cap_tokens or 10**9))
+    except (OSError, ValueError):
         return ""
 
 
-def block(cfg) -> str:
+def block(cfg, cap_tokens: int | None = None) -> str:
     """The text for a prompt: the lessons under their header, or '' when there are none."""
-    text = load(cfg)
+    text = load(cfg, cap_tokens)
     return f"PROJECT MEMORY (lessons from earlier runs on this repo):\n{text}\n\n" if text else ""
 
 
@@ -47,5 +48,5 @@ def promote(cfg, run_dir) -> int:
         if picked:
             notes.prune(p, int(m.get("keep", 60)))
         return len(picked)
-    except OSError:
+    except (OSError, ValueError):
         return 0

@@ -75,3 +75,57 @@ def test_pack_prefix_shows_project_memory(tmp_path):
     text = pack._prefix(Ctx(), 12000)
     assert "PROJECT MEMORY" in text and "use vitest" in text
     assert text.index("PROJECT MEMORY") < text.index("RUN NOTES")
+
+
+def test_corrupt_memory_file_reads_as_empty_and_pack_still_builds(tmp_path):
+    cfg = _cfg(tmp_path)
+    p = memory.path(cfg)
+    p.mkdir(parents=True)
+    (p / "notes.md").write_bytes(b"- [2] \xff\xfe broken\n")
+    assert memory.load(cfg) == "" and memory.promote(cfg, _run_notes(tmp_path, [(2, "x")])) in (0, 1)
+
+    class Ctx:
+        root = tmp_path
+        run_dir = tmp_path / "run"
+        state = {}
+        files = lambda self: []  # noqa: E731
+    Ctx.cfg = cfg
+    assert "PROJECT MEMORY" not in pack._prefix(Ctx(), 12000)
+
+
+def test_small_budget_keeps_run_notes_with_memory_seeded(tmp_path):
+    cfg = _cfg(tmp_path)
+    memory.promote(cfg, _run_notes(tmp_path, [(2, f"memory lesson number {i} " + "x" * 200) for i in range(30)]))
+    (tmp_path / "run" / "notes.md").unlink()
+    (tmp_path / "README.md").write_text("docs " * 2000)
+    notes.add(tmp_path / "run", "run note survives")
+
+    class Ctx:
+        root = tmp_path
+        run_dir = tmp_path / "run"
+        state = {}
+        files = lambda self: []  # noqa: E731
+    Ctx.cfg = cfg
+    Ctx.cfg["context"] = {"docs_globs": ["README.md"]}
+    text = pack._prefix(Ctx(), 2000)
+    assert "PROJECT MEMORY" in text and "run note survives" in text
+
+
+def test_phase_report_survives_a_promote_exception(tmp_path, monkeypatch):
+    from types import SimpleNamespace as NS
+
+    from proofline import orchestrator
+
+    def boom(*a, **k):
+        raise RuntimeError("disk on fire")
+    events = []
+    monkeypatch.setattr(orchestrator.memory, "promote", boom)
+    monkeypatch.setattr(orchestrator, "write_pack", lambda ctx, final: {"verdict": "ok", "tasks_done": 0, "tasks_total": 0})
+    monkeypatch.setattr(orchestrator, "write_handover", lambda *a: None)
+    monkeypatch.setattr(orchestrator.floor, "send_done", lambda *a: 0)
+    ctx = NS(state={"tasks": [], "crs": []}, cfg={"run": {"push": False}}, run_dir=tmp_path,
+             ev=NS(emit=lambda name, **kw: events.append(name)), root=tmp_path, save=lambda: None)
+    ctx.git = type("G", (), {"__call__": lambda self, *a, **k: None, "clear_lock": lambda self: None,
+                             "commit_all": lambda self, *a, **k: None, "head": lambda self: "abc"})()
+    orchestrator.phase_report(ctx)
+    assert "memory.error" in events and ctx.state["phase"] == "done"
