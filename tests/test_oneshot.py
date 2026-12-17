@@ -187,7 +187,7 @@ def test_regression_feedback_names_tests_and_assertions(loop_env):
     g, _ = _run(loop_env, file_block("tests/test_sub.py", SUB_TEST) + "\n" + BREAKS_ADD)
     assert not g.ok and g.reason == "regression"
     assert "tests/test_calc.py::test_add" in g.feedback
-    assert "assert -1 == 3" in g.feedback or "assert calc.add" in g.feedback or "assert add(1, 2) == 3" in g.feedback
+    assert "E       assert -1 == 3" in g.feedback and ">       assert add(1, 2) == 3" in g.feedback
     assert "passed in" not in g.feedback  # not the summary tail
     assert len(g.feedback) <= 3000
 
@@ -245,3 +245,44 @@ def test_failure_blocks_read_vitest_and_fall_back_when_nothing_matches():
     assert "Tests  1 failed" not in out
     fb = gates.regression_feedback(["ghost test"], {"output": "plain\ntail\n"}, "broke:")
     assert fb == "broke:\nghost test\nplain\ntail\n"
+
+
+def _py(*cases):
+    """A pytest failure section: cases are (header, file, assertion line)."""
+    out = ["=== FAILURES ==="]
+    for h, f, a in cases:
+        out += [f"___ {h} ___", "", f">       assert x", f"E       {a}", "", f"{f}:3: AssertionError", ""]
+    return "\n".join(out) + "\n=== short test summary info ===\n"
+
+
+def test_failure_blocks_pick_the_exact_test_not_a_longer_name():
+    out = _py(("test_add_more", "tests/t.py", "assert 3 == 9"), ("test_add", "tests/t.py", "assert 1 == 2"))
+    got = gates.failure_blocks(out, ["tests/t.py::test_add"])
+    assert "assert 1 == 2" in got and "assert 3 == 9" not in got
+
+
+def test_failure_blocks_tell_same_named_tests_apart_by_file_and_class():
+    out = _py(("test_add", "tests/a.py", "assert 'A' == 1"), ("TestK.test_add", "tests/b.py", "assert 'B' == 2"),
+              ("test_add", "tests/c.py", "assert 'C' == 3"))
+    got = gates.failure_blocks(out, ["tests/c.py::test_add", "tests/b.py::TestK::test_add", "tests/a.py::test_add"])
+    blocks = got.split("\n\n")
+    assert "'C' == 3" in blocks[0] and "'B' == 2" in blocks[1] and "'A' == 1" in blocks[2]
+
+
+def test_failure_blocks_vitest_matches_the_whole_name_and_dedupes_tree_and_header():
+    out = ("\x1b[31m FAIL \x1b[39m src/a.test.ts > suite > adds more\nAssertionError: expected 9 to be 8\n\n"
+           " FAIL  src/a.test.ts > suite > adds\nAssertionError: expected 1 to be 2\n\n - Expected\n + Received\n"
+           + "".join(f"\n - {i}" for i in range(20)) + "\n\n   4| it('adds', () => {\n   5|   expect(1).toBe(2)\n"
+           "     |             ^\n ❯ src/a.test.ts:5:15\n\n")
+    got = gates.failure_blocks(out, ["suite > adds", "src/a.test.ts > suite > adds"])
+    assert got.count("expected 1 to be 2") == 1 and "expected 9" not in got
+    assert "5|   expect(1).toBe(2)" in got and "^" in got or "src/a.test.ts:5:15" in got
+    assert "src/a.test.ts:5:15" in got  # the location survives a long diff
+
+
+def test_regression_feedback_stays_within_the_cap_with_many_regressions():
+    names = [f"tests/t.py::test_case_number_{i}" for i in range(40)]
+    out = _py(*[(n.split("::")[1], "tests/t.py", "assert " + "x" * 120 + " == 1") for n in names])
+    fb = gates.regression_feedback(names, {"output": out}, "your change broke tests that passed before:")
+    assert len(fb) <= 3000 and "test_case_number_0" in fb and "more)" in fb
+    assert not fb.endswith("x") or fb.rstrip().endswith("== 1")  # no block cut mid-line

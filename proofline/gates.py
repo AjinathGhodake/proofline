@@ -86,42 +86,83 @@ def regressions(baseline: dict, r: dict, allowed_prefixes=()) -> list[str]:
     return []
 
 
-_FAIL_HEAD = re.compile(r"^(?:\S+ [\w:.-]+: )?\s*(?:FAIL|●)\s")
+_FAIL_HEAD = re.compile(r"^(?:\S+ [\w:.-]+: )?\s*(?:FAIL|●)\s+(.*?)\s*$")
 _PYTEST_HEAD = re.compile(r"^_{3,} (.+?) _{3,}$")
 _BLOCK_END = re.compile(r"^(?:={3,}|⎯{3,}|_{3,} .+ _{3,})")
-_DETAIL = re.compile(r"^\s*(?:E\s|>\s|❯|at\s|[-+]\s|\S+:\d+: )|Error|[Ee]xpected|[Rr]eceived")
+_DETAIL = re.compile(r"^\s*(?:E\s|>\s|❯|at\s|[-+]\s|\d+\||\^|\S+:\d+: )|Error|[Ee]xpected|[Rr]eceived")
+_LOCATION = re.compile(r"^\s*(?:❯|\S+:\d+: )")
+
+
+def _head_matches(head: str, name: str) -> int:
+    """2 = the header is exactly this test, 1 = the name is the header's tail after the file, 0 = not it."""
+    if head == name:
+        return 2
+    return 1 if head.endswith(" > " + name) or head.endswith(" › " + name) else 0
 
 
 def failure_blocks(output: str, names: list[str], cap: int = 3000) -> str:
     """For each failing test, its header and first assertion / expected-vs-received lines, cut from the run's output
-    (pytest, vitest, jest). "" when no test's block can be found."""
+    (pytest, vitest, jest). Whole blocks only, within cap. "" when no test's block can be found."""
     lines = re.sub(r"\x1b\[[0-9;]*m", "", output).splitlines()
-    heads = [i for i, l in enumerate(lines) if _PYTEST_HEAD.match(l) or _FAIL_HEAD.match(l)]
-    blocks = []
-    for name in names:
-        short = name.split("::")[-1]
-        for i in heads:
-            h = lines[i]
-            if (short in h if _PYTEST_HEAD.match(h) else name in h or short in h):
-                break
-        else:
-            continue
+    heads = []  # (line index, header text, is pytest)
+    for i, l in enumerate(lines):
+        if m := _PYTEST_HEAD.match(l):
+            heads.append((i, m.group(1), True))
+        elif m := _FAIL_HEAD.match(l):
+            heads.append((i, re.sub(r"\s+\[ .* \]$", "", m.group(1)), False))
+
+    def body_of(i):
         body = []
         for l in lines[i + 1:]:
-            if _BLOCK_END.match(l) or (_FAIL_HEAD.match(l) and body):
+            if _BLOCK_END.match(l) or _FAIL_HEAD.match(l):
                 break
             body.append(l)
+        return body
+
+    used, blocks = set(), []
+    for name in names:
+        file, _, qual = name.partition("::")
+        qual = qual.replace("::", ".")
+        best = None  # (score, index into heads)
+        for k, (i, h, py) in enumerate(heads):
+            if i in used:
+                continue
+            sc = (2 if h == qual else 0) if py and "::" in name else (0 if py else _head_matches(h, name))
+            if sc and py and file and any(l.lstrip().startswith(file + ":") for l in body_of(i)):
+                sc += 1
+            if sc and (best is None or sc > best[0]):
+                best = (sc, k)
+        if best is None:
+            continue
+        i = heads[best[1]][0]
+        used.add(i)
+        body = body_of(i)
         keep = [l for l in body if _DETAIL.search(l)][:10] or [l for l in body if l.strip()][:8]
+        loc = next((l for l in body if _LOCATION.match(l)), None)
+        if loc and loc not in keep:
+            keep = keep[:9] + [loc]
         blocks.append("\n".join([f"{name}:"] + [l.rstrip()[:300] for l in keep]))
-    return "\n\n".join(blocks)[:cap]
+    out = ""
+    for b in blocks:
+        if len(out) + len(b) + 2 > cap:
+            break
+        out += ("\n\n" if out else "") + b
+    return out
 
 
 def regression_feedback(reg: list[str], full: dict, lead: str, cap: int = 3000) -> str:
-    """The newly failing tests with their failure detail; the trimmed output when no block can be found."""
+    """The newly failing tests with their failure detail, all within cap; the trimmed output when no block is found."""
     from .util import trim_output
-    names = "\n".join(reg[:15])
-    detail = failure_blocks(full.get("output", ""), reg[:15], cap)
-    return f"{lead}\n{names}\n" + (detail if detail else trim_output(full.get("output", ""), 2500))
+    shown = []
+    for n in reg[:15]:
+        if sum(len(x) + 1 for x in shown) + len(n) > cap // 2:
+            break
+        shown.append(n[:150])
+    names = "\n".join(shown) + (f"\n(+{len(reg) - len(shown)} more)" if len(reg) > len(shown) else "")
+    head = f"{lead}\n{names}\n"
+    budget = max(cap - len(head), 0)
+    detail = failure_blocks(full.get("output", ""), reg[:15], budget)
+    return head + (detail or trim_output(full.get("output", ""), min(2500, budget))[:budget])
 
 
 def syntax_errors(ctx, paths: list[str]) -> list[str]:
