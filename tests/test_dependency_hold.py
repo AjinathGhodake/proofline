@@ -108,7 +108,7 @@ def test_must_foundation_retried_at_once(ctx):
     t, _, held = next_task(ctx)
     f = ctx.state["tasks"][0]
     assert f["status"] == "pending" and f["auto_retries"] == 1 and f["start_after"] == "a/m"
-    assert [h["id"] for h in held] == ["T02"] and t["id"] in ("T01", "T03")
+    assert [h["id"] for h in held] == ["T02"] and t["id"] == "T01" and f["foundation_retry"] is True
     r = kinds(ctx, "task.retry")
     assert len(r) == 1 and r[0]["task"] == "T01" and r[0]["why"].startswith("foundation: ")
 
@@ -196,7 +196,7 @@ def test_must_foundation_retry_runs_in_loop(ctx, monkeypatch):
     phase_tasks(ctx, SimpleNamespace(drain=lambda: [], q=None))
     assert ran.index("T01", 1) < ran.index("T02") and ran.count("T02") == 1
     assert all(t["status"] == "passed" for t in ctx.state["tasks"])
-    assert ctx.state["tasks"][0]["auto_retries"] == 1
+    assert ctx.state["tasks"][0]["auto_retries"] == 1 and "foundation_retry" not in ctx.state["tasks"][0]
 
 
 def test_old_state_without_dep_ids_unchanged(ctx, monkeypatch):
@@ -205,3 +205,62 @@ def test_old_state_without_dep_ids_unchanged(ctx, monkeypatch):
     assert ran == ["T01", "T02", "T03"]
     assert not kinds(ctx, "task.held") and ctx.state["tasks"][0]["status"] == "blocked"
     assert "auto_retries" not in ctx.state["tasks"][0]
+
+
+def test_foundation_retry_needs_time_left(ctx):
+    ctx.stop_new_at = lambda: time.time() + 60  # less than half a task's minutes left
+    ctx.state["tasks"] = [task("T01", "blocked", priority="must"), task("T02", dep_ids=["T01"])]
+    next_task(ctx)
+    assert ctx.state["tasks"][0]["status"] == "blocked" and not kinds(ctx, "task.retry")
+
+
+def test_held_tasks_given_up_at_time_stop(ctx, monkeypatch):
+    ctx.stop_new_at = lambda: time.time() - 1
+    ctx.state["tasks"] = [task("T01", "blocked", priority="should"), task("T02", dep_ids=["T01"]),
+                          task("T03", dep_ids=["T02"])]
+    assert run_loop(ctx, monkeypatch, {}) == []
+    by = {t["id"]: t for t in ctx.state["tasks"]}
+    assert by["T02"]["blocked_reason"] == by["T03"]["blocked_reason"] == "dependency blocked"
+    (ctx.run_dir / "events.jsonl").write_text("")
+    ctx.cfg["report"] = {"title": "t"}
+    assert report.build(ctx)["not_attempted"] == 2
+
+
+def test_split_children_keep_the_parents_outside_deps(ctx, monkeypatch):
+    from proofline.agent_context import exact_names
+    monkeypatch.setattr(orchestrator, "_plan", lambda *a, **k: [
+        {"title": "p1", "req_ids": ["R1"], "files": [], "new_files": [], "deps": []},
+        {"title": "p2", "req_ids": ["R1"], "files": [], "new_files": [], "deps": [1]}])
+    parent = task("T02", "blocked", dep_ids=["T01"], priority="must", promoted_from="could")
+    ctx.state["tasks"] = [task("T01", "blocked", produces=["load_rows() in db.py"]), parent]
+    a, b = split_task(ctx, parent)
+    subs = {t["id"]: t for t in ctx.state["tasks"]}
+    assert subs[a]["dep_ids"] == ["T01"] and subs[b]["dep_ids"] == ["T01", a]
+    assert all(subs[i]["priority"] == "must" and subs[i]["promoted_from"] == "could" for i in (a, b))
+    _, _, held = next_task(ctx)
+    assert {h["id"] for h in held} == {a, b}
+    assert all("load_rows() in db.py" in exact_names(ctx, subs[i]) for i in (a, b))
+
+
+def test_human_retry_releases_dependency_blocked_tasks(ctx, monkeypatch):
+    from proofline.orchestrator import apply_message
+    ctx.state["tasks"] = [task("T01", "blocked"), task("T02", "blocked", dep_ids=["T01"], blocked_reason="dependency blocked"),
+                          task("T03", "blocked", dep_ids=["T02"], blocked_reason="dependency blocked"),
+                          task("T04", "blocked", dep_ids=["T09"], blocked_reason="dependency blocked")]
+    r = {"kind": "task_command", "command": "retry", "targets": ["T01"], "guidance": "g", "read_as": "x",
+         "confidence": "high", "fallback": False}
+    monkeypatch.setattr(orchestrator.messages, "record", lambda *a, **k: None)
+    apply_message(ctx, {"key": "k1", "source": "inbox", "text": "retry T01", "route": r})
+    by = {t["id"]: t for t in ctx.state["tasks"]}
+    assert [by[i]["status"] for i in ("T01", "T02", "T03", "T04")] == ["pending", "pending", "pending", "blocked"]
+    assert "blocked_reason" not in by["T02"]
+    t, _, held = next_task(ctx)
+    assert t["id"] == "T01" and {h["id"] for h in held} == {"T02", "T03"}
+
+
+def test_names_skip_a_removed_dependency(ctx):
+    from proofline.agent_context import exact_names
+    ctx.state["tasks"] = [task("T01", "superseded", produces=["old_name()"]),
+                          task("T02", "superseded", produces=["split_name()"], superseded_by=["T03"])]
+    assert exact_names(ctx, task("T05", dep_ids=["T01"])) == ""
+    assert "split_name()" in exact_names(ctx, task("T05", dep_ids=["T02"]))

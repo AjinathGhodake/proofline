@@ -16,7 +16,7 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .orchestrator import FAILED, requeue_for_retry
+from .orchestrator import FAILED, release_dependants, requeue_for_retry
 from .util import read_json, redact, write_json
 
 LIVE_STALE_S = 30
@@ -933,6 +933,8 @@ class Control:
                 if t.get("status") in FAILED and t.get("id") in ids:
                     requeue_for_retry(t)
                     done.append(t.get("id"))
+            for i in done:  # their dependants given up as not attempted are held again, not left blocked
+                release_dependants(st.get("tasks", []), i)
             st["hard_stop"] = new_stop
             st["restarts"] = 0
             if st.get("phase") in ("final", "report", "done"):

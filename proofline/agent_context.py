@@ -140,7 +140,8 @@ def exact_names(ctx, t: dict) -> str:
     """The names the task must use: what it produces and consumes, plus what its dependencies produce. "" when none."""
     by_id = {x.get("id"): x for x in (getattr(ctx, "state", None) or {}).get("tasks") or []}
     own = [("This task produces", t.get("produces")), ("This task consumes", t.get("consumes"))]
-    deps = [(f"Built by {d}", by_id[d].get("produces")) for d in t.get("dep_ids") or [] if d in by_id]
+    deps = [(f"Built by {d}", by_id[d].get("produces")) for d in t.get("dep_ids") or [] if d in by_id
+            and not (by_id[d].get("status") == "superseded" and not by_id[d].get("superseded_by"))]  # removed by a change
     rows = [f"{label}:\n" + "\n".join(f"- {n}" for n in names) for label, names in own + deps if names]
     return ("USE THESE EXACT NAMES (do not rename them or invent others for the same thing):\n" + "\n".join(rows) + "\n") if rows else ""
 

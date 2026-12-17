@@ -52,6 +52,22 @@ def requeue_for_retry(t: dict, human: bool = True, guidance: str | None = None) 
     return why
 
 
+def release_dependants(tasks: list[dict], tid: str) -> list[str]:
+    """A person retried `tid`: the tasks given up because they depend on it (directly or through each other) go
+    back to pending, where they are held again until it passes. Returns their ids."""
+    freed, todo = [], [tid]
+    while todo:
+        cur = todo.pop()
+        for x in tasks:
+            if x.get("status") == "blocked" and x.get("blocked_reason") == "dependency blocked" \
+                    and cur in (x.get("dep_ids") or []):
+                x.pop("blocked_reason", None)
+                x["status"] = "pending"
+                freed.append(x["id"])
+                todo.append(x["id"])
+    return freed
+
+
 class Ctx:
     def __init__(self, cfg: dict):
         self.cfg = cfg
@@ -491,13 +507,14 @@ def _dep_failing(by_id: dict, i: str, seen=()) -> bool:
 def _foundation_retry(ctx) -> None:
     """A must task that blocked while pending tasks depend on it is retried at once, not at the end of the queue."""
     st = ctx.state
-    if int(ctx.cfg["tasks"].get("retry_blocked", 2)) <= 0:
+    need = float(ctx.cfg["tasks"].get("max_minutes", 12)) * 60 * 0.5
+    if int(ctx.cfg["tasks"].get("retry_blocked", 2)) <= 0 or ctx.stop_new_at() - time.time() < need:
         return
     wanted = {i for x in st["tasks"] if x["status"] == "pending" for i in x.get("dep_ids") or []}
     for t in st["tasks"]:
         if t["status"] == "blocked" and t["id"] in wanted and not t.get("blocked_reason") \
                 and t.get("auto_retries", 0) == 0 and norm_priority(t.get("priority")) == "must":
-            t["auto_retries"] = 1
+            t["auto_retries"], t["foundation_retry"] = 1, True  # runs before new work, unlike other retries
             why = requeue_for_retry(t, human=False)
             ctx.ev.emit("task.retry", task=t["id"], retry=t["retries"], why=("foundation: " + why)[:300])
             ctx.save()
@@ -529,7 +546,8 @@ def next_task(ctx) -> tuple[dict | None, bool, list[dict]]:
             ctx.ev.emit("task.held", task=x["id"], waits_for=on[x["id"]])
         held.append(x)
     ready = sorted((x for x in free if x.get("not_before", 0) <= time.time()),
-                   key=lambda x: x.get("retries", 0))  # new work first; retries of failed tasks use idle time
+                   key=lambda x: 0 if x.get("foundation_retry") else 1 + x.get("retries", 0))
+    # a must foundation others wait on first, then new work; other retries of failed tasks use idle time
     return (ready[0] if ready else None), bool(free) and not ready, held
 
 
@@ -564,11 +582,12 @@ def split_task(ctx, t: dict, guidance: str = "", proposal: list[dict] | None = N
         lines.append("A suggested split from the failed attempt (a starting point; keep only what is sound): "
                      + json.dumps(proposal, default=str)[:1500])
     subs = _assign_ids(ctx, _plan(ctx, reqs, extra="\n".join(lines) + "\n", max_tasks=3)[:3], kind=t.get("kind", "build"))
+    outside = [d for d in t.get("dep_ids") or [] if d != t["id"]]  # what the parent waited on, the sub-tasks wait on too
     for i, s in enumerate(subs):
         s["req_ids"] = list(t.get("req_ids") or s["req_ids"])
-        s["deps"] = [subs[i - 1]["id"]] if i else []
+        s["deps"] = outside + ([subs[i - 1]["id"]] if i else [])
         s["dep_ids"] = list(s["deps"])
-        for k in ("allow_test_edits", "cr_version"):
+        for k in ("allow_test_edits", "cr_version", "priority", "promoted_from"):
             if t.get(k) is not None:
                 s[k] = t[k]
         # the end of the automatic ladder for this line of work: no retry or split of a sub-task without a person
@@ -671,6 +690,7 @@ def apply_message(ctx, cr: dict) -> None:
                 outcomes.append(f"{tid} already passed: {cmd} not applied")
             elif cmd == "retry" and t.get("status") in FAILED:
                 why = requeue_for_retry(t, guidance=guidance)
+                release_dependants(st["tasks"], tid)
                 ctx.ev.emit("task.retry", task=tid, retry=t.get("retries", 0), why=why[:300], via="message")
                 outcomes.append(f"{tid} queued again with the guidance")
             elif cmd == "split" and t.get("status") in ("pending",) + FAILED:
@@ -952,6 +972,9 @@ def phase_tasks(ctx: Ctx, watcher):
         absorb_late_answer(ctx)  # may apply a message (skip, split, retry): before the next task is chosen
         if time.time() >= ctx.stop_new_at():
             ctx.ev.emit("phase.stop_new_tasks", at=clock())
+            _, _, held = next_task(ctx)
+            if held:  # never attempted: reported as blocked by their dependency, not left pending
+                give_up_held(ctx, held)
             break
         t, waiting, held = next_task(ctx)
         if t is None and waiting:  # only requeued tasks left: wait for their retry time
@@ -978,6 +1001,7 @@ def phase_tasks(ctx: Ctx, watcher):
         if t.get("status") != "pending":  # a message applied since it was picked (skip, split): choose again
             continue
         status = run_task(ctx, t)
+        t.pop("foundation_retry", None)
         if status in DONE_STATES:
             index_update(ctx, t)
             st["passed_since_cp"] = st.get("passed_since_cp", 0) + 1
