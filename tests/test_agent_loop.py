@@ -714,7 +714,7 @@ def _tool(env, **args):
 def test_find_returns_definitions(loop_env):
     _find_env(loop_env)
     obs = _tool(loop_env, action="find", name="generateTankPlan")
-    assert obs.text.splitlines()[-1] == "a.ts:1-4 function generateTankPlan" and len(obs.text) <= 1500
+    assert obs.text.splitlines()[-1] == "a.ts:1-3 function generateTankPlan" and len(obs.text) <= 1500
 
 
 def test_find_text_search(loop_env):
@@ -750,7 +750,7 @@ def test_read_symbol_lists_duplicates_and_caps(loop_env):
     big = "export function huge() {\n" + "  x;\n" * 300 + "}\n"
     _find_env(loop_env, {"a.ts": dup, "big.ts": big})
     text = _tool(loop_env, action="read", path="a.ts", symbol="dup").text
-    assert "1-4" in text and "5-7" in text and "start" in text and "  return" not in text
+    assert "1-3" in text and "5-7" in text and "start" in text and "  return" not in text
     assert "6| " in _tool(loop_env, action="read", path="a.ts", symbol="dup", start=5, end=7).text
     obs = _tool(loop_env, action="read", path="big.ts", symbol="huge")
     assert len(obs.text.splitlines()) <= 203 and "more" in obs.text

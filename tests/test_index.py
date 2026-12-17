@@ -30,7 +30,7 @@ def test_symbols_imports_tests_search(repo):
     idx = build(root, files)
     assert [s.name for s in idx.symbols("src/calc.py")] == ["add", "Acc"]
     s = idx.symbols("src/calc.py")[0]
-    assert (s.kind, s.start, s.end) == ("function", 1, 4)
+    assert (s.kind, s.start, s.end) == ("function", 1, 2)  # trailing blank lines are not part of it
     assert "src/app.ts" in idx.importers("src/calc2.ts")
     assert idx.imports("src/app.ts") == ["src/calc2.ts"]
     assert idx.importers("src/calc.py") == ["tests/test_calc.py"]
@@ -148,5 +148,67 @@ def test_definitions(tmp_path):
     _w(tmp_path, "a.ts", "export function dup() {\n  return 1;\n}\n\nexport function dup(a) {\n  return a;\n}\n")
     _w(tmp_path, "b.ts", "export function other() {\n  return 1;\n}\n")
     idx = build(tmp_path, ["a.ts", "b.ts"])
-    assert [(p, s.start, s.end) for p, s in idx.definitions("dup")] == [("a.ts", 1, 4), ("a.ts", 5, 8)]
+    assert [(p, s.start, s.end) for p, s in idx.definitions("dup")] == [("a.ts", 1, 3), ("a.ts", 5, 7)]
     assert idx.definitions("nope") == []
+
+
+SERVICE_TS = """import { Injectable } from '@nestjs/common';
+
+@Injectable()
+export class TankService {
+  constructor(private readonly repo: Repo) {}
+
+  async generateTankPlan(input: PlanInput): Promise<Plan> {
+    if (input.size > 3) {
+      return this.repo.plan(input);
+    }
+    return { id: 'x' };
+  }
+
+  @Get()
+  public list(
+    limit: number,
+  ): Plan[] {
+    for (const p of this.repo.all()) {
+      console.log(p);
+    }
+    return [];
+  }
+}
+
+export interface PlanInput {
+  size: number;
+}
+
+export type Plan = { id: string };
+
+export enum Shape { Round, Square }
+
+export const handler: Handler = async (event) => {
+  return 1;
+};
+
+"""
+
+
+def test_ts_symbols_cover_methods_interfaces_types_and_typed_consts():
+    from proofline.index import _parse_symbols
+    got = {s.name: (s.kind, s.start, s.end) for s in _parse_symbols(SERVICE_TS, ".ts")}
+    assert got["TankService"] == ("class", 4, 23)
+    assert got["generateTankPlan"] == ("method", 7, 12)
+    assert got["list"] == ("method", 15, 22)  # ends at its own "}", not the class's, and not at the decorator above it
+    assert got["PlanInput"] == ("interface", 25, 27)
+    assert got["Plan"] == ("type", 29, 29)
+    assert got["Shape"] == ("enum", 31, 31)
+    assert got["handler"] == ("const", 33, 35)  # the last symbol stops at its end, not at EOF's blank lines
+    assert not {"if", "for", "constructor", "log", "plan", "all"} & set(got)
+
+
+def test_symbol_ranges_end_before_the_next_top_level_declaration():
+    from proofline.index import _parse_symbols
+    src = ("export function a() {\n  return 1;\n}\n\nconst table = { x: 1 };\n\n"
+           "export function b() {\n  return 2;\n}\nlet n = 3;\n")
+    got = {s.name: (s.start, s.end) for s in _parse_symbols(src, ".ts")}
+    assert got == {"a": (1, 3), "b": (7, 9)}
+    py = "def add(a, b):\n    return a + b\n\n\n@dec\ndef sub(a, b):\n    return a - b\n"
+    assert [(s.name, s.start, s.end) for s in _parse_symbols(py, ".py")] == [("add", 1, 2), ("sub", 6, 7)]

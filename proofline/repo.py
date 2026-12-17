@@ -111,7 +111,9 @@ CODE_EXT = {".py", ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".java", ".go",
 
 SYMBOLS = {
     ".py": re.compile(r"^\s*(?:async\s+)?(?:def|class)\s+(\w+)", re.M),
-    ".js": re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+(\w+)|class\s+(\w+)|(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\(|function|\w+\s*=>))|^\s*(?:router|app)\.(get|post|put|patch|delete)\(\s*['\"]([^'\"]+)", re.M),
+    ".js": re.compile(r"^\s*(?:export\s+)?(?:default\s+)?(?:async\s+)?(?:function\*?\s+(\w+)|(?:abstract\s+)?class\s+(\w+)|(?:const|let|var)\s+(\w+)\s*=\s*(?:async\s*)?(?:\(|function|\w+\s*=>))|^\s*(?:router|app)\.(get|post|put|patch|delete)\(\s*['\"]([^'\"]+)"
+                      r"|^[ \t]*(?:export\s+)?(?:declare\s+)?(?:interface\s+(\w+)|type\s+(\w+)(?=\s*[<=])|(?:const\s+)?enum\s+(\w+))"
+                      r"|^(?:export\s+)?(?:const|let|var)\s+(\w+)\s*:[^=\n]*=", re.M),
     ".java": re.compile(r"^\s*(?:public|private|protected)?\s*(?:static\s+)?(?:final\s+)?(?:class|interface|enum|record)\s+(\w+)|^\s*(?:public|private|protected)\s+[\w<>\[\], ]+\s+(\w+)\s*\(", re.M),
     ".go": re.compile(r"^func\s+(?:\([^)]*\)\s*)?(\w+)|^type\s+(\w+)", re.M),
 }

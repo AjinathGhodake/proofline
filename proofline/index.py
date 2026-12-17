@@ -35,23 +35,60 @@ def _terms(ident: str) -> list[str]:
     return parts + [whole] if len(parts) > 1 else parts or [whole]
 
 
+_JS_KINDS = ("function", "class", "function", "route", "route", "interface", "type", "enum", "const")
+_METHOD = re.compile(r"(?:(?:public|private|protected|static|readonly|async|override|abstract|get|set)\s+)*\*?\s*(\w+)\s*"
+                     r"(?:<[^>\n]*>\s*)?(?:\(|(?::[^=\n]*)?=\s*(?:async\s*)?\()")
+_NOT_METHOD = {"if", "for", "while", "switch", "catch", "return", "constructor", "super", "function", "new", "typeof",
+               "await", "do", "else", "try", "with", "throw", "delete", "void", "yield"}
+_DECL = re.compile(r"(?:export|const|let|function|class|interface|type|enum|def)\b|@")
+
+
+def _indent(line: str) -> int:
+    return len(line) - len(line.lstrip())
+
+
+def _methods(lines: list[str], start: int, indent: int) -> list[tuple]:
+    """The methods of a JS/TS class whose header is on line `start` (1-based): lines at the body's own indent that
+    open a method (name(...) or name = (...) =>), keywords left out."""
+    body = []
+    for i in range(start, len(lines)):
+        if lines[i].strip() and _indent(lines[i]) <= indent:
+            break
+        body.append(i)
+    inner = min((_indent(lines[i]) for i in body if lines[i].strip()), default=0)
+    out = []
+    for i in body:
+        ln = lines[i]
+        if ln.strip() and _indent(ln) == inner and (m := _METHOD.match(ln.strip())) and m.group(1) not in _NOT_METHOD:
+            out.append((m.group(1), "method", i + 1, inner))
+    return out
+
+
 def _parse_symbols(text: str, suffix: str) -> list[Symbol]:
     rx = SYMBOLS.get(suffix)
     if not rx:
         return []
-    lines = text.count("\n") + 1
+    rows = text.split("\n")
+    lines = len(rows)
     found = []
     for m in rx.finditer(text):
-        name = next((g for g in m.groups() if g), None)
-        if not name:
+        k = next((i for i, g in enumerate(m.groups()) if g), None)
+        if k is None:
             continue
+        name = m.group(k + 1)
         head = m.group(0)
-        kind = "route" if re.match(r"\s*(?:router|app)\.", head) else \
-            "class" if re.search(r"\b(?:class|interface|enum|record|type)\s", head) else "function"
+        if suffix in _JS:
+            kind = _JS_KINDS[k]
+        else:
+            kind = "route" if re.match(r"\s*(?:router|app)\.", head) else \
+                "class" if re.search(r"\b(?:class|interface|enum|record|type)\s", head) else "function"
         off = m.start() + len(head) - len(head.lstrip())
         start = text.count("\n", 0, off) + 1
         indent = off - (text.rfind("\n", 0, off) + 1)
         found.append((name, kind, start, indent))
+        if suffix in _JS and kind == "class":
+            found += _methods(rows, start, indent)
+    found.sort(key=lambda f: f[2])
     out = []
     for i, (name, kind, start, indent) in enumerate(found[:200]):
         end = lines
@@ -59,6 +96,14 @@ def _parse_symbols(text: str, suffix: str) -> list[Symbol]:
             if ind2 <= indent:
                 end = s2 - 1
                 break
+        for j in range(start, end):  # stop at a dedent ("}" of the enclosing class) or a new declaration at this level
+            ln = rows[j]
+            if ln.strip() and (_indent(ln) < indent and ln.lstrip()[0] in "})" or
+                               _indent(ln) <= indent and _DECL.match(ln.lstrip())):
+                end = j
+                break
+        while end > start and not rows[end - 1].strip():
+            end -= 1
         out.append(Symbol(name, kind, start, max(end, start)))
     return out
 
