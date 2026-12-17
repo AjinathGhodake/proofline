@@ -92,6 +92,7 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
         "start_sha": st.get("start_sha"), "final_sha": fin.get("sha") or st.get("last_green_sha"),
         "final_tag": fin.get("tag"), "repo_branch": st.get("branch"),
         "tasks_done": len(done), "tasks_total": len(live),
+        "not_attempted": sum(1 for t in tasks if t["status"] == "blocked" and t.get("blocked_reason") == "dependency blocked"),
         "human_interventions": len(interventions), "supervisor_restarts": len(restarts),
         "toolchain": {k: v for k, v in (st.get("toolchain") or {}).items() if k != "py"},
         "test_mode": st.get("test_mode"),
@@ -155,7 +156,8 @@ def render_md(r: dict) -> str:
     b, f = r["baseline"], r.get("final_tests") or {}
     L += ["## Tests", f"- Baseline: {b.get('passed')} passed, {b.get('failed')} failed, {b.get('errors')} errors (`{b.get('cmd')}`)",
           f"- Final: {f.get('passed')} passed, {f.get('failed')} failed, {f.get('errors')} errors" if f else "- Final: not run",
-          f"- New failures vs baseline: {len(r['regressions'])}", ""]
+          f"- New failures vs baseline: {len(r['regressions'])}",
+          f"- Not attempted (dependency blocked): {r.get('not_attempted', 0)}", ""]
     pr = r.get("priorities") or {}
     L += ["## Priorities", *[f"{k.upper()} {pr[k]['passed']}/{pr[k]['total']} delivered" for k in PRIORITIES if k in pr],
           f"Priorities confirmed by a person: {'yes' if pr.get('confirmed') else 'no'}", ""]

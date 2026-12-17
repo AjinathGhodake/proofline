@@ -472,6 +472,74 @@ def requeue_blocked(ctx) -> bool:
     return changed
 
 
+def _dep_failing(by_id: dict, i: str, seen=()) -> bool:
+    """A dependency that holds its dependants: blocked or failed, waiting for its own retry, or split into
+    sub-tasks one of which is. A skipped, stale or change-request-superseded dependency does not hold."""
+    d = by_id.get(i)
+    if d is None or i in seen:
+        return False
+    if d["status"] in FAILED:
+        return True
+    if d["status"] == "pending":  # requeued after it failed: its dependants wait until it has run again
+        return bool(d.get("retries") or d.get("human_retries"))
+    if d["status"] == "superseded":
+        return any(_dep_failing(by_id, c, (*seen, i)) for c in d.get("superseded_by") or [])
+    return False
+
+
+def _foundation_retry(ctx) -> None:
+    """A must task that blocked while pending tasks depend on it is retried at once, not at the end of the queue."""
+    st = ctx.state
+    if int(ctx.cfg["tasks"].get("retry_blocked", 2)) <= 0:
+        return
+    wanted = {i for x in st["tasks"] if x["status"] == "pending" for i in x.get("dep_ids") or []}
+    for t in st["tasks"]:
+        if t["status"] == "blocked" and t["id"] in wanted and not t.get("blocked_reason") \
+                and t.get("auto_retries", 0) == 0 and norm_priority(t.get("priority")) == "must":
+            t["auto_retries"] = 1
+            why = requeue_for_retry(t, human=False)
+            ctx.ev.emit("task.retry", task=t["id"], retry=t["retries"], why=("foundation: " + why)[:300])
+            ctx.save()
+
+
+def next_task(ctx) -> tuple[dict | None, bool, list[dict]]:
+    """Choose the next task. A pending task whose dependency is blocked is held: never attempted, no LLM call.
+    Returns the task (or None), whether other pending tasks wait for their retry time, and the held tasks."""
+    st = ctx.state
+    _foundation_retry(ctx)
+    by_id = {x["id"]: x for x in st["tasks"]}
+    pending = [x for x in st["tasks"] if x["status"] == "pending"]
+    on: dict[str, list[str]] = {}
+    grew = True
+    while grew:  # a task that depends on a held task is held too
+        grew = False
+        for x in pending:
+            w = [i for i in x.get("dep_ids") or [] if i in on or _dep_failing(by_id, i)]
+            if w and on.get(x["id"]) != w:
+                on[x["id"]], grew = w, True
+    free, held = [], []
+    for x in pending:
+        if x["id"] not in on:
+            x.pop("held_by", None)
+            free.append(x)
+            continue
+        if x.get("held_by") != on[x["id"]]:
+            x["held_by"] = on[x["id"]]
+            ctx.ev.emit("task.held", task=x["id"], waits_for=on[x["id"]])
+        held.append(x)
+    ready = sorted((x for x in free if x.get("not_before", 0) <= time.time()),
+                   key=lambda x: x.get("retries", 0))  # new work first; retries of failed tasks use idle time
+    return (ready[0] if ready else None), bool(free) and not ready, held
+
+
+def give_up_held(ctx, held: list[dict]) -> None:
+    """Nothing else can run: the held tasks are reported as blocked by their dependency, never attempted."""
+    for t in held:
+        t["status"], t["blocked_reason"] = "blocked", "dependency blocked"
+        t.setdefault("notes", []).append(f"not attempted: depends on blocked {', '.join(t.pop('held_by', []))}")
+    ctx.save()
+
+
 def split_task(ctx, t: dict, guidance: str = "", proposal: list[dict] | None = None) -> list[str]:
     """Replace a task that keeps failing with 2-3 smaller sub-tasks for the same requirements, chained in order.
     The model's own split proposal (if it made one) is only a starting point: the planner still validates it."""
@@ -493,6 +561,7 @@ def split_task(ctx, t: dict, guidance: str = "", proposal: list[dict] | None = N
     for i, s in enumerate(subs):
         s["req_ids"] = list(t.get("req_ids") or s["req_ids"])
         s["deps"] = [subs[i - 1]["id"]] if i else []
+        s["dep_ids"] = list(s["deps"])
         for k in ("allow_test_edits", "cr_version"):
             if t.get(k) is not None:
                 s[k] = t[k]
@@ -662,6 +731,9 @@ def _assign_ids(ctx: Ctx, tasks: list[dict], cr_version=None, kind="build") -> l
     for i, t in enumerate(tasks, 1):
         t.update(id=f"T{n + i:02d}", status="pending", attempts=0, kind=t.get("kind", kind), cr_version=cr_version,
                  tests_added=[], notes=[])
+    for t in tasks:  # a dependency is a 1-based position in this batch (or already an id)
+        t["dep_ids"] = [d if isinstance(d, str) else tasks[d - 1]["id"] for d in t.get("deps") or []
+                        if isinstance(d, str) or (isinstance(d, int) and 0 < d <= len(tasks) and tasks[d - 1] is not t)]
     return tasks
 
 
@@ -732,7 +804,10 @@ def apply_cr(ctx: Ctx, cr: dict):
         extra = ("\nCONTEXT: a change request arrived mid-run. Requirements marked [modified] are ALREADY implemented in "
                  f"their old form (files: {', '.join(done_files) or 'see map'}); plan tasks that CHANGE that behaviour. "
                  f"Change request text:\n{rec['text'][:1500]}\n")
-        new_tasks += _plan(ctx, build_reqs, extra=extra, max_tasks=6)
+        planned = _plan(ctx, build_reqs, extra=extra, max_tasks=6)
+        for t in planned:  # positions were into the planned list; the remove tasks go in front of it
+            t["deps"] = [d + len(new_tasks) if isinstance(d, int) else d for d in t.get("deps") or []]
+        new_tasks += planned
     new_tasks = _assign_ids(ctx, new_tasks, cr_version=version)
     for t in new_tasks:  # a CR changes behaviour: old tests that encode it may be updated (not deleted/skipped)
         if t.get("kind") != "remove":
@@ -856,14 +931,14 @@ def phase_tasks(ctx: Ctx, watcher):
         if time.time() >= ctx.stop_new_at():
             ctx.ev.emit("phase.stop_new_tasks", at=clock())
             break
-        pending = [x for x in st["tasks"] if x["status"] == "pending"]
-        ready = sorted((x for x in pending if x.get("not_before", 0) <= time.time()),
-                       key=lambda x: x.get("retries", 0))  # new work first; retries of failed tasks use idle time
-        t = ready[0] if ready else None
-        if t is None and pending:  # only requeued tasks left: wait for their retry time
+        t, waiting, held = next_task(ctx)
+        if t is None and waiting:  # only requeued tasks left: wait for their retry time
             time.sleep(5)
             continue
         if t is None and requeue_blocked(ctx):
+            continue
+        if t is None and held:
+            give_up_held(ctx, held)
             continue
         if t is None:
             checkpoint(ctx)
