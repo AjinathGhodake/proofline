@@ -243,10 +243,12 @@ def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6, protec
     conversation grows back to the budget, many turns, so the provider's cache holds that prefix.
     With `protect_tokens` (tasks.keep_recent_tokens) the same rule also applies to the messages after the cleared
     ones, with it as the budget, whatever the total size.
+    A message marked `"pin": True` is never cleared and counts at full size; `pin` is dropped from the result, so it
+    never reaches a provider.
     The result depends only on `messages`: where the cut stood after each earlier turn is worked out again by
     replaying the conversation turn by turn, so no state is kept between calls."""
     full = [len(m["content"]) for m in messages]
-    short = full[:2] + [len(_cleared(m)) for m in messages[2:]]
+    short = full[:2] + [full[i] if m.get("pin") else len(_cleared(m)) for i, m in enumerate(messages[2:], 2)]
     cut = 2
     for n in range(3, len(messages) + 1):  # the conversation as it was when it held n messages
         limit = max(2, n - keep_last)
@@ -257,4 +259,6 @@ def compact(messages: list[dict], budget_tokens: int, keep_last: int = 6, protec
         while cut < limit and (total() > low_water * budget_tokens
                                or (protect_tokens and recent() > low_water * protect_tokens)):
             cut += 1
-    return [dict(m) if i < 2 or i >= cut else {**m, "content": _cleared(m)} for i, m in enumerate(messages)]
+    keep = lambda i, m: i < 2 or i >= cut or m.get("pin")  # noqa: E731
+    return [{k: v for k, v in m.items() if k != "pin"} | ({} if keep(i, m) else {"content": _cleared(m)})
+            for i, m in enumerate(messages)]

@@ -117,6 +117,17 @@ def test_compact_keeps_head_and_tail_and_stubs_middle():
     assert len(out) == len(msgs)
 
 
+def test_compact_keeps_pins_and_strips_the_key():
+    msgs = [sys_msg(), opening()] + [m for i in range(9) for m in turn(i, 4000)]
+    msgs[5] = {**msgs[5], "pin": True}
+    msgs[0] = {**msgs[0], "pin": True}
+    out = compact(msgs, budget_tokens=3000)
+    assert out[5]["content"] == msgs[5]["content"]
+    assert any(m["content"].endswith("[elided; repeat the action if you need it again]") for m in out[2:-6] if m["role"] == "user")
+    assert all("pin" not in m for m in out)
+    assert msgs[5]["pin"] is True and msgs[0]["pin"] is True
+
+
 def test_compact_noop_under_budget():
     msgs = [sys_msg(), opening()] + turn(0, 100)
     assert compact(msgs, budget_tokens=6000) == msgs
