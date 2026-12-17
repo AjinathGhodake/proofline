@@ -17,7 +17,7 @@ from .toolchain import is_test_path
 from .util import trim_output
 from .worker import _green, env_hint, phantom_imports
 
-ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "note", "done", "stuck")
+ACTIONS = ("read", "grep", "ls", "edit", "write", "test", "check", "run", "plan", "note", "done", "stuck")
 BATCH_ACTIONS = ("read", "grep", "ls")
 MAX_BATCH = 5
 READ_LINES = 200
@@ -505,6 +505,22 @@ class Toolbox:
                 out.append(toks)
         return out
 
+    def _check(self, args: dict) -> Observation:
+        """The factory's own type check, showing only the errors this change added (same count rule as the gate)."""
+        cmd = self.ctx.tc.get("typecheck")
+        if not cmd:
+            return Observation("no type check configured; use the test action")
+        r, errs = gates.run_typecheck(self.ctx)
+        if r.code != 0 and not errs:
+            tail = " ".join(r.out[-300:].split())
+            return Observation(f"type check crashed (exit {r.code}, no type errors parsed): {tail}", ok=False)
+        before = self.ctx.state.get("type_baseline") or {}
+        new = [p for k, places in errs.items() for p in places[int(before.get(k, 0)):]]
+        if not new:
+            return Observation(f"type check passed ({cmd})")
+        text = "\n".join(new)
+        return Observation(text if len(text) <= 2000 else text[:1990].rsplit("\n", 1)[0] + "\n... (more)", ok=False)
+
     def _run(self, args: dict) -> Observation:
         raw = str(args.get("cmd") or "").strip()
         if not raw:
@@ -518,7 +534,8 @@ class Toolbox:
         allowed = self._allowed_commands()
         pre = next((c for c in allowed if argv[:len(c)] == c), None)
         if pre is None:
-            return self._bad("command not allowed; allowed prefixes: " + ", ".join(" ".join(c) for c in allowed))
+            return self._bad("command not allowed; allowed prefixes: " + ", ".join(" ".join(c) for c in allowed)
+                             + ". To type-check use the check action.")
         for tok in argv[len(pre):]:
             vals = [tok, *re.split(r"[=:,\s]+", tok)]  # values nest: --flag=x, -o key=x, "addopts=--flag x"
             if tok.lower().startswith(_BAD_FLAGS):

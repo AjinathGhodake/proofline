@@ -68,7 +68,7 @@ def tb_red(tb):
 
 
 def test_actions_listed():
-    assert ACTIONS == ("read", "grep", "ls", "edit", "write", "test", "run", "plan", "note", "done", "stuck")
+    assert ACTIONS == ("read", "grep", "ls", "edit", "write", "test", "check", "run", "plan", "note", "done", "stuck")
 
 
 def test_default_agent_commands():

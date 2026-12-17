@@ -624,3 +624,54 @@ def test_agent_steps_share_a_prefix(loop_env):
     assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
     for prev, nxt in zip(loop_env.calls, loop_env.calls[1:]):  # no compaction at this size: earlier turns are never rewritten
         assert nxt["messages"][:len(prev["messages"])] == prev["messages"]
+
+
+# ---------------------------------------------------------------- check action
+
+def _check(env):
+    from proofline.agent_tools import Action, Toolbox
+    return Toolbox(env.ctx, env.t, env.base, "tests/test_sub.py").run(Action("check", {}))
+
+
+def test_check_reports_only_new_type_errors(loop_env):
+    ctx = loop_env.ctx
+    (loop_env.repo / "types.txt").write_text("src/a.ts(3,1): error TS1: old one\n")
+    ctx.tc["typecheck"] = "cat types.txt; exit 2"
+    ctx.state["type_baseline"] = {k: len(v) for k, v in gates.type_errors(ctx).items()}
+    (loop_env.repo / "types.txt").write_text("src/a.ts(9,1): error TS1: old one\nsrc/b.ts(2,5): error TS2: new one\n")
+    obs = _check(loop_env)
+    assert obs.text == "src/b.ts:2: TS2: new one" and len(obs.text) <= 2000
+    (loop_env.repo / "types.txt").write_text("".join(f"src/c{i}.ts({i},1): error TS9: {'x' * 150}\n" for i in range(1, 40)))
+    assert len(_check(loop_env).text) <= 2000
+
+
+def test_check_clean_and_unconfigured(loop_env):
+    ctx = loop_env.ctx
+    ctx.tc.pop("typecheck", None)
+    assert _check(loop_env).text == "no type check configured; use the test action"
+    (loop_env.repo / "types.txt").write_text("")
+    ctx.tc["typecheck"] = "cat types.txt"
+    ctx.state["type_baseline"] = {}
+    assert _check(loop_env).text == "type check passed (cat types.txt)"
+    ctx.tc["typecheck"] = "echo boom: missing tsc; exit 3"
+    text = _check(loop_env).text
+    assert "\n" not in text and "exit 3" in text and "boom: missing tsc" in text
+
+
+def test_run_refusal_points_to_check(loop_env):
+    from proofline.agent_tools import Action, Toolbox
+    obs = Toolbox(loop_env.ctx, loop_env.t, loop_env.base, "tests/test_sub.py").run(Action("run", {"cmd": "curl http://example.com"}))
+    assert "command not allowed" in obs.text and "check action" in obs.text
+
+
+def test_openings_name_the_checks_the_factory_runs(loop_env):
+    from proofline.agent_context import opening_from_pack, opening_message
+    from proofline.pack import build
+    ctx = loop_env.ctx
+    ctx.tc["typecheck"] = "pnpm -r typecheck"
+    want = f"CHECKS THE FACTORY RUNS: type check: pnpm -r typecheck; tests: {PYTEST} tests/test_sub.py"
+    assert want in opening_message(ctx, loop_env.t, "tests/test_sub.py")
+    assert want in opening_from_pack(ctx, loop_env.t, "tests/test_sub.py", build(ctx, loop_env.t, 12000))
+    ctx.tc.pop("typecheck")
+    assert "type check: none;" in opening_message(ctx, loop_env.t, "tests/test_sub.py")
+    assert '"action": "check"' in opening_message(ctx, loop_env.t, "tests/test_sub.py")

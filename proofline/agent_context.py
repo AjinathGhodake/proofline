@@ -125,6 +125,11 @@ NOTE_ACTION = ('- {"action": "note", "text": "tests run with pytest -q"}   save 
                'should know (a command that works, a trap in this repo); not a status update\n')
 
 
+def checks_line(ctx, test_file: str) -> str:
+    return (f"CHECKS THE FACTORY RUNS: type check: {ctx.tc.get('typecheck') or 'none'}; "
+            f"tests: {test_one_cmd(ctx.tc, [test_file]) or '(use the test action)'}\n")
+
+
 def opening_message(ctx, t: dict, test_file: str) -> str:
     from .orchestrator import clarifications
     from .repo import repo_map
@@ -159,7 +164,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                              if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
                   helpers=help_txt, docs=project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
-                  guidance=guidance, history=history, note_action="")
+                  guidance=guidance, history=history, note_action="", checks=checks_line(ctx, test_file))
 
 
 def opening_from_pack(ctx, t: dict, test_file: str, pack, why: str = "") -> str:
@@ -175,7 +180,8 @@ def opening_from_pack(ctx, t: dict, test_file: str, pack, why: str = "") -> str:
         new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                    if new else ""), test_file=test_file,
         test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=above, helpers=above,
-        docs=above, repo_map="(use ls and grep)", rules="", guidance="", history="", note_action=NOTE_ACTION)
+        docs=above, repo_map="(use ls and grep)", rules="", guidance="", history="", note_action=NOTE_ACTION,
+        checks=checks_line(ctx, test_file))
     if why:
         text += "\n\nThe previous rung failed because: " + " ".join(str(why).split())[:300] + "\n"
     return text

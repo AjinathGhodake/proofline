@@ -13,11 +13,13 @@ ACTIONS (one per reply, as a JSON object with an "action" key; read, grep and ls
 - {"action": "edit", "path": "src/a.py", "old": "exact existing text", "new": "replacement"}   replace text that is in the file exactly once
 - {"action": "write", "path": "src/new.py", "content": "whole file"}   create or overwrite a file
 - {"action": "test", "path": "$test_file"}   run a test file and see the result
+- {"action": "check"}   type-check the project with the factory's own command; shows only errors your change added
 - {"action": "run", "cmd": "git diff"}   run one allowed read-only or check command (no shell operators)
 - {"action": "plan", "todo": ["step 1", "step 2"]}   write down or update your plan
 $note_action- {"action": "done", "summary": "what you changed"}   finish; allowed only after the acceptance test passes
 - {"action": "stuck", "reason": "why", "split": [{"title": "...", "steps": "...", "files": ["..."]}]}   give up; "split" is optional and lists smaller tasks that would make this doable
 
+$checks
 ORDER OF WORK:
 1. Write the acceptance test at $test_file first, then run it with the test action. It must load and fail on an assertion about the missing behaviour (not on a syntax error or a wrong import). If it cannot load only because a file this task creates does not exist yet, that counts as failing. Do not call done before this.
 2. Change the code until the test passes. Run the test again after every change.

@@ -244,16 +244,22 @@ def _text(ctx, rel: str) -> str:
 TYPE_ERROR = re.compile(r"([\w@./\[\]$-]+\.[cm]?[jt]sx?)(?:\((\d+),\d+\)|:(\d+):\d+)(?::| -) error (TS\d+): (.*)")
 
 
-def type_errors(ctx) -> dict[str, list[str]] | None:
-    """The project's own type check: {error without its line number: [places]}. None when there is none or it did not run."""
+def run_typecheck(ctx):
+    """Run the project's type check once: (the run, {error without its line number: [places]}); (None, {}) when none is configured."""
     cmd = ctx.tc.get("typecheck")
     if not cmd:
-        return None
+        return None, {}
     r = ctx.sh(cmd, 300)
     out: dict[str, list[str]] = {}
     for f, a, b, code, msg in TYPE_ERROR.findall(re.sub(r"\x1b\[[0-9;]*m", "", r.out)):
         out.setdefault(f"{f} {code} {msg.strip()[:200]}", []).append(f"{f}:{a or b}: {code}: {msg.strip()[:300]}")
-    return None if r.code != 0 and not out else out
+    return r, out
+
+
+def type_errors(ctx) -> dict[str, list[str]] | None:
+    """The project's own type check: {error without its line number: [places]}. None when there is none or it did not run."""
+    r, out = run_typecheck(ctx)
+    return None if r is None or (r.code != 0 and not out) else out
 
 
 def new_type_errors(ctx) -> list[str]:
