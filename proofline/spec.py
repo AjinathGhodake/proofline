@@ -174,9 +174,11 @@ def bullets_fallback(brief: str) -> dict:
 
 
 def make_requirements(ctx, brief: str, overview: str) -> dict:
-    pct = round(float((ctx.cfg.get("spec") or {}).get("must_share", 0.4)) * 100)
+    share = float((ctx.cfg.get("spec") or {}).get("must_share", 0.4))
+    must_rule = (f' At most {round(share * 100)}% of the requirements may be "must": rank them and keep "must" for '
+                 'the ones the problem statement cannot do without.') if share > 0 else ""
     try:
-        return ask_json(ctx, "plan", prompt("spec", brief=brief, overview=overview, must_share_pct=pct),
+        return ask_json(ctx, "plan", prompt("spec", brief=brief, overview=overview, must_rule=must_rule),
                         validate_reqs, "spec")
     except Invalid as e:
         ctx.ev.emit("spec.fallback", reason=str(e)[:300])

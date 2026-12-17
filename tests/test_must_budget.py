@@ -75,3 +75,17 @@ def test_human_answer_still_overrides(monkeypatch):
     assert rs[6]["priority"] == "should"
     apply_priority_answer(rs, "R7 must")
     assert rs[6]["priority"] == "must"
+
+
+def _spec_prompt(monkeypatch, share):
+    seen = []
+    monkeypatch.setattr(spec, "ask_json", lambda ctx, role, user, validate, tag, **kw: seen.append(user) or {})
+    ctx = Ctx()
+    ctx.cfg = {"spec": {"must_share": share}}
+    spec.make_requirements(ctx, "brief", "overview")
+    return seen[0]
+
+
+def test_must_share_zero_drops_the_rule(monkeypatch):
+    assert "At most" not in _spec_prompt(monkeypatch, 0)
+    assert "At most 40% of the requirements" in _spec_prompt(monkeypatch, 0.4)
