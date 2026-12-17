@@ -89,7 +89,8 @@ def regressions(baseline: dict, r: dict, allowed_prefixes=()) -> list[str]:
 _FAIL_HEAD = re.compile(r"^(?:\S+ [\w:.-]+: )?\s*(?:FAIL|●)\s+(.*?)\s*$")
 _PYTEST_HEAD = re.compile(r"^_{3,} (.+?) _{3,}$")
 _BLOCK_END = re.compile(r"^(?:={3,}|⎯{3,}|_{3,} .+ _{3,})")
-_DETAIL = re.compile(r"^\s*(?:E\s|>\s|❯|at\s|[-+]\s|\d+\||\^|\S+:\d+: )|Error|[Ee]xpected|[Rr]eceived")
+_DETAIL = re.compile(r"^\s*(?:E\s|>\s|❯|at\s|[-+]\s|\d+\||\|\s*\^|\^|\S+:\d+: )|Error|[Ee]xpected|[Rr]eceived")
+_DIFF = re.compile(r"^\s*[-+]\s")
 _LOCATION = re.compile(r"^\s*(?:❯|\S+:\d+: )")
 
 
@@ -127,7 +128,7 @@ def failure_blocks(output: str, names: list[str], cap: int = 3000) -> str:
         for k, (i, h, py) in enumerate(heads):
             if i in used:
                 continue
-            sc = (2 if h == qual else 0) if py and "::" in name else (0 if py else _head_matches(h, name))
+            sc = (2 if h == (qual or name) else 0) if py else _head_matches(h, name)
             if sc and py and file and any(l.lstrip().startswith(file + ":") for l in body_of(i)):
                 sc += 1
             if sc and (best is None or sc > best[0]):
@@ -137,7 +138,13 @@ def failure_blocks(output: str, names: list[str], cap: int = 3000) -> str:
         i = heads[best[1]][0]
         used.add(i)
         body = body_of(i)
-        keep = [l for l in body if _DETAIL.search(l)][:10] or [l for l in body if l.strip()][:8]
+        keep, diff = [], 0
+        for l in body:
+            if _DETAIL.search(l):
+                diff += bool(_DIFF.match(l))
+                if not _DIFF.match(l) or diff <= 4:  # a long diff must not crowd out the source excerpt
+                    keep.append(l)
+        keep = keep[:10] or [l for l in body if l.strip()][:8]
         loc = next((l for l in body if _LOCATION.match(l)), None)
         if loc and loc not in keep:
             keep = keep[:9] + [loc]
@@ -162,7 +169,15 @@ def regression_feedback(reg: list[str], full: dict, lead: str, cap: int = 3000) 
     head = f"{lead}\n{names}\n"
     budget = max(cap - len(head), 0)
     detail = failure_blocks(full.get("output", ""), reg[:15], budget)
-    return head + (detail or trim_output(full.get("output", ""), min(2500, budget))[:budget])
+    if not detail:
+        rows = trim_output(full.get("output", ""), 10 ** 6).splitlines()  # whole lines only: never cut mid-line
+        room, front, back = max(min(2500, budget) - 20, 0), [], []
+        while rows and sum(map(len, front + back)) + len(front + back) + len(rows[0]) + 1 <= room // 2:
+            front.append(rows.pop(0))
+        while rows and sum(map(len, front + back)) + len(front + back) + len(rows[-1]) + 1 <= room:
+            back.insert(0, rows.pop())
+        detail = "\n".join(front + (["... [trimmed] ..."] if rows else []) + back) + "\n"
+    return head + detail
 
 
 def syntax_errors(ctx, paths: list[str]) -> list[str]:

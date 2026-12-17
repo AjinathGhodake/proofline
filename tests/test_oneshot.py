@@ -276,7 +276,8 @@ def test_failure_blocks_vitest_matches_the_whole_name_and_dedupes_tree_and_heade
            "     |             ^\n ❯ src/a.test.ts:5:15\n\n")
     got = gates.failure_blocks(out, ["suite > adds", "src/a.test.ts > suite > adds"])
     assert got.count("expected 1 to be 2") == 1 and "expected 9" not in got
-    assert "5|   expect(1).toBe(2)" in got and "^" in got or "src/a.test.ts:5:15" in got
+    assert "5|   expect(1).toBe(2)" in got
+    assert "     |             ^" in got
     assert "src/a.test.ts:5:15" in got  # the location survives a long diff
 
 
@@ -285,4 +286,17 @@ def test_regression_feedback_stays_within_the_cap_with_many_regressions():
     out = _py(*[(n.split("::")[1], "tests/t.py", "assert " + "x" * 120 + " == 1") for n in names])
     fb = gates.regression_feedback(names, {"output": out}, "your change broke tests that passed before:")
     assert len(fb) <= 3000 and "test_case_number_0" in fb and "more)" in fb
-    assert not fb.endswith("x") or fb.rstrip().endswith("== 1")  # no block cut mid-line
+    src = set(out.splitlines())
+    assert all(l in src or l.startswith("tests/t.py::") or l.endswith(":") or l.startswith("(+") for l in fb.splitlines())
+
+
+def test_regression_feedback_fallback_tail_is_cut_at_a_line_end():
+    out = "\n".join(f"line {i} " + "z" * 40 for i in range(300))
+    fb = gates.regression_feedback(["ghost"], {"output": out}, "broke:", cap=500)
+    assert len(fb) <= 500 and all(l in set(out.splitlines()) or l in ("broke:", "ghost", "... [trimmed] ...") for l in fb.splitlines())
+
+
+def test_failure_blocks_match_a_bare_pytest_name_exactly():
+    out = _py(("test_add_more", "t.py", "assert 3 == 9"), ("test_add", "t.py", "assert 1 == 2"))
+    got = gates.failure_blocks(out, ["test_add"])
+    assert "assert 1 == 2" in got and "assert 3 == 9" not in got
