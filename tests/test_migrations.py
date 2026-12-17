@@ -242,3 +242,15 @@ def test_review_diff_drops_snapshot_json_only(tmp_path):
     _w(e.repo / "src/other.ts", "export const o = 2;\n")
     d = gates.review_diff(e.ctx, e.ctx.git.diff(e.base, unified=3))
     assert "0001_gen.sql" in d and "src/other.ts" in d and "snapshot.json" not in d
+
+
+def test_resumed_run_without_migrations_key_detects_it(tmp_path):
+    repo = tmp_path / "repo"
+    _w(repo / "package.json", json.dumps({"devDependencies": {"drizzle-kit": "1"}}))
+    _w(repo / "drizzle.config.ts", "export default { out: './drizzle' }")
+    run = tmp_path / "run"
+    _w(run / "state.json", json.dumps({"toolchain": {"test": "keep me", "lang": "node"}}))
+    cfg = deep_merge(DEFAULTS, {"run": {"repo": str(repo), "run_dir": str(run)}})
+    ctx = Ctx(cfg)
+    assert ctx.tc["test"] == "keep me" and ctx.tc["migrations"][0]["out"] == "drizzle"
+    assert Ctx(deep_merge(DEFAULTS, {"run": {"repo": str(repo), "run_dir": str(tmp_path / "fresh")}})).tc == {}

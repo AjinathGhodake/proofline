@@ -91,6 +91,8 @@ class Ctx:
         r = cfg["run"]
         self.git = Git(self.root, r.get("author_name"), r.get("author_email"), r.get("no_verify", True))
         self.tc: dict = self.state.get("toolchain") or {}
+        if self.tc and "migrations" not in self.tc:  # a run saved before migration detection: only this key, baseline set the rest
+            self.tc["migrations"] = detect(self.root, cfg["exec"])["migrations"]
         self.llm: LLM | None = None
         self.container = self.state.get("container")
         self.index: Index | None = None
