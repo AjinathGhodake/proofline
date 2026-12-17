@@ -373,4 +373,4 @@ Design: `docs/superpowers/specs/2026-12-17-subagents-hooks-memory-design.md`. Se
 - **Test correction.** A later task may correct a test written by an earlier task of the same run. It may not delete or strip its assertions. Tests from before the run stay locked.
 - **Hooks.** `hooks:` is a list of `{event, match, cmd, timeout_s}`. Events are `pre_task`, `post_task`, `pre_action` and `post_action`. The hook reads JSON on stdin. Exit 0 appends stdout to the post_action observation (1000 chars max). Exit 2 on `pre_action` blocks the action and sends stderr back. Other failures and timeouts are logged as `hook.error` and ignored.
 - **Built-in hooks.** `budget_hint`, `wander_guard` and `scout_first`.
-- **Repo memory.** `memory:` (enabled, `~/.proofline/memory`, tokens 800) keeps notes across runs. A note seen in `promote_min` (2) runs is promoted. Each repo keeps `keep` (60) notes.
+- **Repo memory.** `memory:` (enabled, `~/.proofline/memory`, tokens 800) keeps notes across runs. At the end of a run, a run note used at least `promote_min` (2) times is promoted into repo memory. Each repo keeps `keep` (60) notes.

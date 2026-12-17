@@ -100,7 +100,7 @@ context:
 #   dir: ~/.proofline/memory
 #   key: null
 #   tokens: 800                # budget for the memory block in the brief
-#   promote_min: 2             # a note seen in this many runs is promoted
+#   promote_min: 2             # a run note used this many times in a run is promoted at the end of the run
 #   keep: 60                   # notes kept per repo
 # hooks:                       # shell hooks; stdin is JSON (event, task, action, args, ok, text, status)
 #   - event: post_task         # pre_task | post_task | pre_action | post_action
