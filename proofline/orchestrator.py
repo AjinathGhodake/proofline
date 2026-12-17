@@ -13,6 +13,7 @@ from pathlib import Path
 from . import gates
 from .agent_context import project_docs
 from .analysis import analyse, analysis_md
+from .design import design_md, make_design
 from .config import hard_stop_ts
 from .cr import CRWatcher, sha_short
 from .evidence import Evidence
@@ -722,6 +723,8 @@ def _plan(ctx: Ctx, reqs, extra="", max_tasks=None) -> list[dict]:
     rmap = repo_map(ctx.root, files, is_test_path, 12000, index=ctx.index)
     if ctx.state.get("analysis"):
         extra += "\n\nANALYSIS OF THE EXISTING SYSTEM:\n" + analysis_md(ctx.state["analysis"])
+    if design_md(ctx.state.get("design") or {}):  # kept across change requests; the planner still sees the new requirements
+        extra += "\n\nDESIGN (use these exact names):\n" + design_md(ctx.state["design"])
     return plan_tasks(ctx, reqs, files, rmap, tests, extra=extra + clarifications(ctx), docs=project_docs(ctx),
                       max_tasks=max_tasks or int(ctx.cfg["tasks"]["max_tasks"]))
 
@@ -741,7 +744,12 @@ def phase_plan(ctx: Ctx, watcher):
     st = ctx.state
     ctx.ev.emit("phase.plan")
     ctx.beat("plan")
-    tasks = _assign_ids(ctx, _plan(ctx, [r for r in st["requirements"] if r.get("status") != "removed"]))
+    reqs = [r for r in st["requirements"] if r.get("status") != "removed"]
+    if "design" not in st:  # a resumed run that already has it (even an empty one) never asks again
+        st["design"] = make_design(ctx, reqs, analysis_md(st["analysis"]) if st.get("analysis") else "")
+        (ctx.run_dir / "spec" / "design.md").write_text(design_md(st["design"]), encoding="utf-8")
+        ctx.save()
+    tasks = _assign_ids(ctx, _plan(ctx, reqs))
     st["tasks"] = tasks
     write_json(ctx.run_dir / "spec" / "tasks.json", tasks)
     ctx.ev.emit("plan.done", tasks=len(tasks), ids=[t["id"] for t in tasks])

@@ -130,6 +130,12 @@ def checks_line(ctx, test_file: str) -> str:
             f"tests: {test_one_cmd(ctx.tc, [test_file]) or '(use the test action)'}\n")
 
 
+def design_text(ctx) -> str:
+    """The shared design as Markdown for a prompt, or "" when the run has none."""
+    from .design import design_md
+    return design_md((getattr(ctx, "state", None) or {}).get("design") or {})
+
+
 def opening_message(ctx, t: dict, test_file: str) -> str:
     from .orchestrator import clarifications
     from .repo import repo_map
@@ -163,7 +169,7 @@ def opening_message(ctx, t: dict, test_file: str) -> str:
                   new_files=(f"\nFILES THIS TASK CREATES (they do not exist yet, so do not look for them): {', '.join(new)}"
                              if new else ""), test_file=test_file,
                   test_cmd=test_one_cmd(ctx.tc, [test_file]) or "(use the test action)", example_test=example,
-                  helpers=help_txt, docs=project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
+                  helpers=help_txt, docs=(design_text(ctx) + "\n" if design_text(ctx) else "") + project_docs(ctx), repo_map=repo_map(ctx.root, ctx.files(), is_test_path, 6000), rules=rules,
                   guidance=guidance, history=history, note_action="", checks=checks_line(ctx, test_file))
 
 
