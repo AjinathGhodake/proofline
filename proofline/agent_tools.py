@@ -408,11 +408,14 @@ class Toolbox:
 
     def _text_defs(self, idx, name: str, changed: list[str]) -> list[str]:
         """path:line rows where `name` looks defined or assigned (name( name: name= name<) in indexed and changed
-        files: what the regex index misses, e.g. object-literal methods or generic arrow functions."""
+        files: what the regex index misses, e.g. object-literal methods or generic arrow functions. Definition-shaped
+        lines come first, then other uses; pure call sites (.name() only when nothing else matches."""
         rx = re.compile(r"\b" + re.escape(name) + r"\s*[(:=<]")
+        defn = re.compile(r"(?:(?:export|default|const|let|var|async|static|public|private|protected|readonly|override|"
+                          r"abstract|get|set|function|def)\s+)*\*?\s*" + re.escape(name) + r"\s*[(:=<]")
         files = sorted({f for f, e in idx.files.items() if name in e["ids"] or len(e["ids"]) >= 3000 or len(name) < 3}
                        | set(changed))
-        rows = []
+        rows: tuple[list, list, list] = ([], [], [])  # definitions, other uses, call sites
         for f in files:
             if self._env_why(f):
                 continue
@@ -420,8 +423,13 @@ class Toolbox:
                 text = (Path(self.ctx.root) / f).read_text(encoding="utf-8")
             except (OSError, UnicodeDecodeError):
                 continue
-            rows += [f"{f}:{n}: {ln.strip()[:150]}" for n, ln in enumerate(text.splitlines(), 1) if rx.search(ln)]
-        return rows
+            for n, ln in enumerate(text.splitlines(), 1):
+                hits = [m.start() for m in rx.finditer(ln)]
+                if not hits:
+                    continue
+                k = 0 if defn.match(ln.strip()) else 1 if any(ln[:i].rstrip()[-1:] != "." for i in hits) else 2
+                rows[k].append(f"{f}:{n}: {ln.strip()[:150]}")
+        return rows[0] + rows[1] or rows[2]
 
     def _grep(self, args: dict) -> Observation:
         pat = str(args.get("pattern") or "")

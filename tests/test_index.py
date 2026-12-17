@@ -212,3 +212,21 @@ def test_symbol_ranges_end_before_the_next_top_level_declaration():
     assert got == {"a": (1, 3), "b": (7, 9)}
     py = "def add(a, b):\n    return a + b\n\n\n@dec\ndef sub(a, b):\n    return a - b\n"
     assert [(s.name, s.start, s.end) for s in _parse_symbols(py, ".py")] == [("add", 1, 2), ("sub", 6, 7)]
+
+
+def test_arrow_typed_property_is_a_method_and_ends_the_one_before():
+    from proofline.index import _parse_symbols
+    src = ("export class Form {\n  reset() {\n    return 1;\n  }\n"
+           "  onChange: (e: Event) => void = (e) => {\n    this.reset();\n  };\n}\n")
+    got = {s.name: (s.kind, s.start, s.end) for s in _parse_symbols(src, ".ts")}
+    assert got["reset"] == ("method", 2, 4) and got["onChange"] == ("method", 5, 7)
+
+
+def test_symbol_names_list_top_level_symbols_before_methods(tmp_path):
+    body = "".join(f"  m{i}() {{\n    return {i};\n  }}\n" for i in range(30))
+    _w(tmp_path, "s.ts", "export class Big {\n" + body + "}\nexport interface Opts {\n  a: number;\n}\n"
+       "export function helper() {\n  return 1;\n}\n")
+    idx = build(tmp_path, ["s.ts"])
+    names = idx.symbol_names("s.ts")
+    assert len(names) == 25 and names[:3] == ["Big", "Opts", "helper"] and names[3] == "m0"
+    assert [s.name for s in idx.symbols_top_first("s.ts")][:4] == ["Big", "Opts", "helper", "m0"]

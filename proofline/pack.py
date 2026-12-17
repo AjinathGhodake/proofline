@@ -104,7 +104,7 @@ def build(ctx, t: dict, budget_tokens: int) -> Pack:
         lines = []
         for f in targets:
             if f in idx:
-                syms = ", ".join(f"{s.name} ({s.start}-{s.end})" for s in idx.symbols(f)[:25])
+                syms = ", ".join(f"{s.name} ({s.start}-{s.end})" for s in idx.symbols_top_first(f)[:25])
                 users = ", ".join(idx.importers(f)[:3])
                 lines.append(f"{f}: {syms or '(no symbols)'}" + (f"\n  used by: {users}" if users else ""))
         for f, _score in idx.search(task_text, 6):

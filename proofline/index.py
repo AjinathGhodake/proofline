@@ -37,7 +37,7 @@ def _terms(ident: str) -> list[str]:
 
 _JS_KINDS = ("function", "class", "function", "route", "route", "interface", "type", "enum", "const")
 _METHOD = re.compile(r"(?:(?:public|private|protected|static|readonly|async|override|abstract|get|set)\s+)*\*?\s*(\w+)\s*"
-                     r"(?:<[^>\n]*>\s*)?(?:\(|(?::[^=\n]*)?=\s*(?:async\s*)?\()")
+                     r"(?:<[^>\n]*>\s*)?(?:\(|(?::(?:[^=\n]|=>)*)?=\s*(?:async\s*)?\()")  # the type may hold "=>"
 _NOT_METHOD = {"if", "for", "while", "switch", "catch", "return", "constructor", "super", "function", "new", "typeof",
                "await", "do", "else", "try", "with", "throw", "delete", "void", "yield"}
 _DECL = re.compile(r"(?:export|const|let|function|class|interface|type|enum|def)\b|@")
@@ -221,9 +221,14 @@ class Index:
     def definitions(self, name: str) -> list[tuple[str, Symbol]]:
         return [(f, s) for f in sorted(self.files) for s in self.symbols(f) if s.name == name]
 
+    def symbols_top_first(self, path: str) -> list[Symbol]:
+        """A file's symbols with methods after everything else, so a class's methods never crowd out the file's
+        top-level names in a capped list."""
+        return sorted(self.symbols(path), key=lambda s: s.kind == "method")
+
     def symbol_names(self, path: str, limit: int = 25) -> list[str]:
         out: list[str] = []
-        for s in self.symbols(path):
+        for s in self.symbols_top_first(path):
             if s.name not in out:
                 out.append(s.name)
         return out[:limit]

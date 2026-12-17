@@ -876,6 +876,27 @@ def test_opening_tells_the_model_to_find_before_grep(loop_env):
     assert "Use it before grep" in text and "indexed when this task started" in text
 
 
+def test_find_text_fallback_ranks_definitions_above_call_sites(loop_env):
+    callers = "".join(f"export function c{i}(s: any) {{\n  return s.onChange({i});\n}}\n" for i in range(14))
+    callers += "const x = new onChange();\n"
+    defs = ("export default {\n  onChange: (e: Event) => e,\n}\n"
+            "export const api = { load() { return 1; } };\nexport function onChange(e: Event) {\n  return e;\n}\n")
+    _find_env(loop_env, {"a_callers.ts": callers, "z_defs.ts": defs})
+    obs = _tool(loop_env, action="find", name="onChange")
+    assert obs.text.splitlines()[-1] == "z_defs.ts:5-7 function onChange"  # the indexed definition wins outright
+    (loop_env.repo / "z_defs.ts").write_text(defs.split("export const")[0])
+    loop_env.ctx.index.update(loop_env.repo, ["z_defs.ts"])
+    rows = _tool(loop_env, action="find", name="onChange").text.splitlines()
+    assert rows[1] == "z_defs.ts:2: onChange: (e: Event) => e,"
+    assert not any("s.onChange(" in r for r in rows) and "a_callers.ts:43: const x = new onChange();" in rows[2]
+    (loop_env.repo / "z_defs.ts").write_text("// none\n")
+    loop_env.ctx.index.update(loop_env.repo, ["z_defs.ts"])
+    (loop_env.repo / "a_callers.ts").write_text(callers.replace("const x = new onChange();\n", ""))
+    loop_env.ctx.index.update(loop_env.repo, ["a_callers.ts"])
+    only_calls = _tool(loop_env, action="find", name="onChange").text
+    assert "a_callers.ts:2: return s.onChange(0);" in only_calls and only_calls.endswith("(+4 more)")
+
+
 def test_find_batches():
     from proofline.agent_tools import parse_actions
     acts = parse_actions('[{"action":"find","name":"a"},{"action":"read","path":"x"},{"action":"grep","pattern":"p"},{"action":"ls"}]')
