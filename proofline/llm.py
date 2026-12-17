@@ -720,8 +720,9 @@ class LLM:
             prompt = turns[0]["content"]
         elif blocks:
             # one text block per turn: the provider's prompt cache matches a repeated start only at block boundaries,
-            # so a conversation sent as one block is written to the cache again on every call and never read
-            parts = [turns[0]["content"]] + [f"[{m['role']}]\n{m['content']}" for m in turns[1:]] + ["[assistant]\n"]
+            # so a conversation sent as one block is written to the cache again on every call and never read. No
+            # trailing "[assistant]" block: it changes the end of every prompt and made each call a cache write
+            parts = [turns[0]["content"]] + [f"[{m['role']}]\n{m['content']}" for m in turns[1:]]
             prompt = json.dumps({"type": "user", "message": {"role": "user", "content": [
                 {"type": "text", "text": x or "(empty)"} for x in parts]}}) + "\n"
         else:

@@ -617,3 +617,10 @@ def test_task_token_cap_ends_the_attempt(loop_env, final):
 
 def test_no_task_token_cap_by_default():
     assert DEFAULTS["tasks"]["max_task_tokens"] is None
+
+
+def test_agent_steps_share_a_prefix(loop_env):
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    for prev, nxt in zip(loop_env.calls, loop_env.calls[1:]):  # no compaction at this size: earlier turns are never rewritten
+        assert nxt["messages"][:len(prev["messages"])] == prev["messages"]

@@ -93,9 +93,31 @@ def test_blocks_mode_sends_one_text_block_per_turn(tmp_path, monkeypatch):
     assert "--input-format stream-json" in args and "--output-format stream-json" in args
     sent = json.loads((tmp_path / "stdin").read_text())
     texts = [b["text"] for b in sent["message"]["content"]]
-    assert texts == ["opening", "[assistant]\nact1", "[user]\nobs1", "[assistant]\n"]
+    assert texts == ["opening", "[assistant]\nact1", "[user]\nobs1"]
     row = json.loads((tmp_path / "run" / "llm_calls.jsonl").read_text().splitlines()[0])
     assert row["cache_read"] == 90 and row["cache_write"] == 4
+
+
+def test_claude_code_blocks_are_a_prefix_of_the_next_call(tmp_path, monkeypatch):
+    exe = tmp_path / "claude"
+    exe.write_text(FAKE_STREAM)
+    exe.chmod(exe.stat().st_mode | stat.S_IEXEC)
+    monkeypatch.setenv("ARGS", str(tmp_path / "args"))
+    monkeypatch.setenv("STDIN", str(tmp_path / "stdin"))
+    cfg = {"models": {"endpoints": [{"name": "cc", "kind": "claude_code", "command": str(exe), "blocks": True}],
+                      "roles": {"plan": ["cc/haiku"], "edit": ["cc/haiku"]}, "max_concurrency": 1, "timeout_s": 30,
+                      "max_tokens": 100, "context_tokens": 32768, "retries": 2, "temperature": 0.2}}
+    llm = LLM(cfg, tmp_path / "run")
+
+    def sent(turns):
+        llm.chat("plan", [{"role": "system", "content": "SYS"}] + turns)
+        return [b["text"] for b in json.loads((tmp_path / "stdin").read_text())["message"]["content"]]
+
+    u1, a1, u2, a2, u3 = [{"role": r, "content": c} for r, c in
+                          (("user", "open"), ("assistant", "act1"), ("user", "obs1"), ("assistant", "act2"), ("user", "obs2"))]
+    first, second = sent([u1, a1, u2]), sent([u1, a1, u2, a2, u3])
+    assert second[:len(first)] == first
+    assert "[assistant]\n" not in first + second
 
 
 # -- fast / strong roles and the run budget
