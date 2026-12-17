@@ -183,3 +183,14 @@ def test_no_empty_design_file_on_fallback(tmp_path, monkeypatch):
     monkeypatch.setattr(orchestrator, "project_docs", lambda c: "docs")
     phase_plan(ctx, None)
     assert ctx.state["design"] == design.empty() and not (ctx.run_dir / "spec" / "design.md").exists()
+
+
+def test_small_budget_keeps_task_and_run_notes(repo_ctx):
+    from proofline import notes
+    (repo_ctx.root / "README.md").write_text("doc line\n" * 20000)
+    notes.add(repo_ctx.run_dir, "RUNNOTE-SURVIVES")
+    repo_ctx.state["design"] = validate_design({"decisions": ["d" * 300] * 10, "conventions": ["c" * 300] * 8,
+                                                "interfaces": [{"name": "n" * 100, "kind": "function", "signature": "s" * 200, "file": "f.py"}] * 25})
+    t = {"title": "UNIQUE-TASK-TITLE", "steps": "s", "req_ids": ["R1"], "files": ["calc.py"], "new_files": []}
+    p = build(repo_ctx, t, 1000)
+    assert "RUNNOTE-SURVIVES" in p.prefix and "UNIQUE-TASK-TITLE" in p.text and len(p.text) <= 4000

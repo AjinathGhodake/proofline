@@ -43,7 +43,7 @@ def _prefix(ctx, budget_tokens: int) -> str:
     lessons = notes.read(run_dir, min(NOTES_TOKENS, budget_tokens // 8)) if run_dir else ""
     text = f"PROJECT DOCS:\n{docs}\n\nRUN NOTES (lessons from earlier tasks in this run):\n{lessons or '(none yet)'}\n\n"
     text = text[:budget_tokens * 2]  # never more than half the budget; the rule depends on the budget only
-    design = design_text(ctx)  # already capped by design_md; prepended after the cut so the run notes survive
+    design = design_text(ctx)[:budget_tokens]  # a quarter of the budget in characters; prepended after the cut so the run notes survive
     return (f"DESIGN (shared by every task; use these exact names):\n{design}\n" if design else "") + text
 
 

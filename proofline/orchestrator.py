@@ -748,8 +748,9 @@ def phase_plan(ctx: Ctx, watcher):
     if "design" not in st:  # a resumed run that already has it (even an empty one) never asks again
         st["design"] = make_design(ctx, reqs, analysis_md(st["analysis"]) if st.get("analysis") else "",
                                    repo_map(ctx.root, ctx.files(), is_test_path, 3000, index=getattr(ctx, "index", None)))
-        if design_md(st["design"]):  # no empty file on fallback
-            (ctx.run_dir / "spec" / "design.md").write_text(design_md(st["design"]), encoding="utf-8")
+        md = design_md(st["design"])
+        if md:  # no empty file on fallback
+            (ctx.run_dir / "spec" / "design.md").write_text(md, encoding="utf-8")
         ctx.save()
     tasks = _assign_ids(ctx, _plan(ctx, reqs))
     st["tasks"] = tasks
