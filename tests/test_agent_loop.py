@@ -966,3 +966,21 @@ def test_pre_action_block_reaches_the_model(loop_env):
     assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "blocked"
     assert "frozen" in loop_env.observations()[2]
     assert (loop_env.repo / "calc.py").read_text() == CALC
+
+
+def test_review_is_told_about_run_made_test_edits(loop_env):
+    loop_env.ctx.state["tasks"].append({"id": "T00", "status": "passed", "tests_created": ["tests/test_calc.py"]})
+    asked = reviewed(loop_env, OK)
+    edit = act(action="edit", path="tests/test_calc.py", old="== 3\n", new="== 3\n    assert add(2, 2) == 4\n")
+    loop_env.script([edit] + happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert ("This change edits tests written by earlier tasks of this run: tests/test_calc.py. Reason given: added "
+            "subtract. Reject it if it weakens what those tests check.") in asked[0]
+    assert loop_env.t["done_summary"] == "added subtract"
+
+
+def test_review_without_run_made_test_edits_has_no_such_line(loop_env):
+    asked = reviewed(loop_env, OK)
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert "earlier tasks of this run" not in asked[0]

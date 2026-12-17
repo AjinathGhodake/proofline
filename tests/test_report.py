@@ -51,3 +51,13 @@ def test_pack_includes_analysis(tmp_path):
     c = _ctx(tmp_path, [], [], toolchain={})
     report.write_pack(c)
     assert (tmp_path / "factory-logs" / "spec" / "analysis.md").read_text() == "# Analysis\n"
+
+
+def test_run_test_corrections_reported_with_reason_only_when_done(tmp_path):
+    fix = {"updated_run_tests": ["tests/test_a.py"], "done_summary": "T01's test expected the old rounding"}
+    tasks = [_task("T1", "R1", "passed") | fix, _task("T2", "R1", "blocked") | {"updated_run_tests": ["tests/test_b.py"]}]
+    r = report.build(_ctx(tmp_path, [_req("R1", "must")], tasks))
+    assert r["tasks"][1]["updated_run_tests"] is None
+    md = report.render_factory_md(r)
+    assert "T1 corrected tests written earlier in this run: tests/test_a.py (reason given: T01's test expected the old rounding)" in md
+    assert "tests/test_b.py" not in md

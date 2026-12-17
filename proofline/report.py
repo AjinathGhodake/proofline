@@ -106,8 +106,8 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
         "assumptions": st.get("assumptions", []),
         "priorities": _priorities(st, live),
         "tasks": [{k: t.get(k) for k in ("id", "title", "req_ids", "status", "attempts", "commit", "tests_added",
-                                          "test_result", "notes", "updated_run_tests", "cr_version", "kind", "started_at", "finished_at")}
-                  | _loop_use(t) for t in tasks],
+                                          "test_result", "notes", "cr_version", "kind", "started_at", "finished_at")}
+                  | _run_test_edits(t) | _loop_use(t) for t in tasks],
         "crs": crs,
         "usage": usage,
         "failures": [{"ts": e["ts"], "task": e["data"].get("task"), "attempt": e["data"].get("attempt"),
@@ -128,6 +128,17 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
                       "reply": m.get("reply", ""), "at": m.get("at")} for m in st.get("messages", [])],
     }
     return rep
+
+
+DONE_STATES = ("passed", "already-satisfied")
+
+
+def _run_test_edits(t: dict) -> dict:
+    """Run-made tests the task corrected, with the reason it gave; only for a finished task, since the gates record the
+    list on every done, refused ones too."""
+    done = t.get("status") in DONE_STATES
+    return {"updated_run_tests": t.get("updated_run_tests") if done else None,
+            "done_summary": t.get("done_summary") if done else None}
 
 
 def _loop_use(t: dict) -> dict:
@@ -425,7 +436,8 @@ def render_factory_md(r: dict) -> str:
             if "revised" in n or "contradict" in n:
                 dec.append(f"- {t['id']}: {n}")
         if t.get("updated_run_tests"):
-            dec.append(f"- {t['id']} corrected tests written earlier in this run: {', '.join(t['updated_run_tests'])}")
+            dec.append(f"- {t['id']} corrected tests written earlier in this run: {', '.join(t['updated_run_tests'])}"
+                       f" (reason given: {t.get('done_summary') or 'none'})")
     L += dec or ["- No open questions: the brief was specific enough."]
     L += ["", "## Where it got stuck, and what the human did", ""]
     stuck = [f"- {t['id']} {t['title']}: {t['status']}. {'; '.join(t.get('notes') or [])[:300]}"

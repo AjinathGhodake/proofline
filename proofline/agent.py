@@ -90,8 +90,16 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
     return GateResult(True, "", "", gates.summarize(full or test_res or {"skipped_run": True}), full is not None)
 
 
-def review(ctx, t: dict, base: str, test_file: str) -> list[str]:
-    """Another model reads the change against the requirement and the project's docs. Returns what must be fixed."""
+def run_tests_note(t: dict, summary: str) -> str:
+    """The review line on tests written earlier in this run that the change edits; "" when it edits none."""
+    made = t.get("updated_run_tests") or []
+    return (f"This change edits tests written by earlier tasks of this run: {', '.join(made)}. Reason given: "
+            f"{' '.join(str(summary).split())[:500] or '(none)'}. Reject it if it weakens what those tests check.\n") if made else ""
+
+
+def review(ctx, t: dict, base: str, test_file: str, summary: str = "") -> list[str]:
+    """Another model reads the change against the requirement and the project's docs. Returns what must be fixed.
+    summary is the done action's, which is the only reason given for editing a run-made test."""
     root = Path(ctx.root)
     changed = [p for s, p in ctx.git.name_status(base) if s != "D"]
     imported = [h for p in changed for h in _helpers(ctx, p, _package_dir(root, p))]
@@ -99,7 +107,7 @@ def review(ctx, t: dict, base: str, test_file: str) -> list[str]:
     reqs = "\n".join(f"{r['id']}: {r['text']}\n" + "\n".join(f"  - {a}" for a in r.get("acceptance", [])) for r in _reqs_for(ctx, t))
     later = "; ".join(x["title"] for x in ctx.state.get("tasks", []) if x.get("status") == "pending") or "(none)"
     user = prompt("review", task=t.get("title", ""), steps=t.get("steps", ""), requirements=reqs, later=later,
-                  docs=project_docs(ctx), diff=ctx.git.diff(base, unified=3)[:24000],
+                  run_tests=run_tests_note(t, summary), docs=project_docs(ctx), diff=ctx.git.diff(base, unified=3)[:24000],
                   sources="\n".join(f"### {p}\n```\n{_read(ctx, p, 9000)}\n```" for p in near))
 
     def valid(obj):
@@ -122,13 +130,13 @@ def review(ctx, t: dict, base: str, test_file: str) -> list[str]:
     return ask_json(ctx, "review", user, valid, f"{t['id']}-review", tries=2)
 
 
-def _review_gate(ctx, t: dict, base: str, test_file: str, st: dict) -> GateResult | None:
+def _review_gate(ctx, t: dict, base: str, test_file: str, st: dict, summary: str = "") -> GateResult | None:
     """None = go on and commit. An unusable reviewer never blocks work; an objection that stays is put on record."""
     limit = int(ctx.cfg["tasks"].get("review_rounds") or 0)
     if not limit or not (ctx.cfg["models"].get("roles") or {}).get("review"):
         return None
     try:
-        problems = review(ctx, t, base, test_file)
+        problems = review(ctx, t, base, test_file, summary)
     except (Invalid, LLMError) as e:
         ctx.ev.emit("review.skipped", task=t["id"], error=str(e)[:300])
         return None
@@ -281,8 +289,9 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
             return status
         return _finish(ctx, t, status, note, sha)
 
-    def commit_done(sha: str, g: GateResult, status: str, note: str) -> str:
+    def commit_done(sha: str, g: GateResult, status: str, note: str, summary: str) -> str:
         t["test_result"] = g.summary
+        t["done_summary"] = summary
         t["full_suite_checked"] = g.full_checked
         t["tests_added"] = [test_file]
         t["tests_created"] = [] if existed else [test_file]
@@ -365,25 +374,26 @@ def run_agent(ctx, t: dict, base: str, deadline: float, role: str = "edit", open
                     logged(rep, action, args, True, 0)
                     return end("blocked", f"agent stuck: {reason}")
                 if a.name == "done":
+                    summary = " ".join(str(a.args.get("summary") or "").split())[:500]
                     if tb.already_green and not [c for c in tb.changed if c != test_file]:
                         ctx.beat(f"{tid} review")
-                        sha, g = "", _review_gate(ctx, t, base, test_file, st)  # a weak test is green at once too
+                        sha, g = "", _review_gate(ctx, t, base, test_file, st, summary)  # a weak test is green at once too
                         if g is None:
                             sha, g = _already_satisfied(ctx, t, base, test_file)
                         if g.ok:
                             logged(rep, action, args, True, 0)
                             return commit_done(sha, g, "already-satisfied",
-                                               "behaviour already present; acceptance test added")
+                                               "behaviour already present; acceptance test added", summary)
                     else:
                         g = check_gates(ctx, t, base, tb)
                         if g.ok:
                             ctx.beat(f"{tid} review")
-                            g = _review_gate(ctx, t, base, test_file, st) or g
+                            g = _review_gate(ctx, t, base, test_file, st, summary) or g
                         if g.ok:
                             sha = ctx.git.commit_all(commit_message(t, g.summary))
                             if sha:
                                 logged(rep, action, args, True, 0)
-                                return commit_done(sha, g, "passed", f"agent: {st['step']} steps")
+                                return commit_done(sha, g, "passed", f"agent: {st['step']} steps", summary)
                             g = _fail("no change", "your edits changed nothing; make the change the task asks for")
                     st["last_gate"] = " ".join(f"{g.reason}: {g.feedback}".split())[:300]
                     if g.reason == "review exhausted":

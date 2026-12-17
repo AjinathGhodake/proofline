@@ -5,7 +5,7 @@ STEPS: $steps
 REQUIREMENTS AND ACCEPTANCE CRITERIA:
 $requirements
 TASKS STILL TO COME (what they cover is not missing from this change): $later
-
+$run_tests
 PROJECT DOCS (the rules of the business and the API; they are the authority):
 $docs
 
