@@ -809,3 +809,10 @@ def test_pending_question_shows_priorities_and_reply_format(tmp_path):
     _jsonl(tmp_path / "events.jsonl", [{"seq": 10, "ts": time.time(), "kind": "human.question",
                                         "data": {"questions": [], "wait_s": 120, "priorities": pr}}])
     assert len(ui.Snapshotter(cfg).build()["human"]["question"]) == 30
+
+
+def test_pending_question_strips_the_analysis_prefix(tmp_path):
+    cfg = _run(tmp_path, live_tag=None)
+    _jsonl(tmp_path / "events.jsonl", [{"seq": 9, "ts": time.time(), "kind": "human.question",
+                                        "data": {"questions": ["Analysis question: Soft-delete loans?"], "wait_s": 120}}])
+    assert ui.Snapshotter(cfg).build()["human"]["question"] == ["Soft-delete loans?"]

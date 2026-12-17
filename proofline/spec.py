@@ -97,6 +97,11 @@ def priority_clauses(text: str) -> tuple[list[tuple[str, str]], list[str], bool]
     return pairs, rest, ok
 
 
+def without_priority_clauses(text: str) -> str:
+    """The reply with its `R3 could` clauses taken out, `ok`/`yes` kept: what answers the open questions."""
+    return ", ".join(c.strip() for c in re.split(r"[\n,;]+", text or "") if c.strip() and not _PRIO_CLAUSE.match(c))
+
+
 def apply_priority_answer(reqs: list[dict], answer: str) -> tuple[list[dict], list[str]]:
     """Read clauses like `R3 could` / `r5: MUST` from a person's reply and set those requirements' priorities in
     place. Returns the changes ({id, from, to}) and the ids that match no requirement."""

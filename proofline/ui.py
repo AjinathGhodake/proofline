@@ -17,6 +17,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 from .orchestrator import FAILED, release_dependants, requeue_for_retry
+from .spec import QUESTION_PREFIX
 from .util import read_json, redact, write_json
 
 LIVE_STALE_S = 30
@@ -268,7 +269,7 @@ class Snapshotter:
                 self.human["questions"] += 1
                 self.human["pending"] = True
                 q = d.get("questions") or []
-                lines = [str(x)[:500] for x in (q if isinstance(q, list) else [q])]
+                lines = [str(x).removeprefix(QUESTION_PREFIX)[:500] for x in (q if isinstance(q, list) else [q])]
                 pr = [p for p in d.get("priorities") or [] if isinstance(p, dict)]
                 if pr:  # the priorities to confirm and how to reply, as lines the question list already shows
                     lines += [f"{p.get('id')} [{p.get('priority')}]: {str(p.get('text') or '')[:200]}" for p in pr]

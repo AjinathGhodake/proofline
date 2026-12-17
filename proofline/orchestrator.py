@@ -24,7 +24,8 @@ from .repo import Git, list_files, repo_map
 from . import browser, floor, messages
 from .report import write_handover, write_pack
 from .spec import (QUESTION_PREFIX, apply_priority_answer, diff_requirements, make_requirements, norm_priority, plan_md,
-                   plan_tasks, priority_clauses, render_reqs, requirements_md, split_questions)
+                   plan_tasks, priority_clauses, render_reqs, requirements_md, split_questions,
+                   without_priority_clauses)
 from .toolchain import detect, is_test_path, wrap
 from .util import clock, log_command, read_json, run as run_cmd, trim_output, write_json
 from .worker import fix_regression, run_task
@@ -410,6 +411,8 @@ def ask_human(ctx: Ctx):
                 pairs, _, said_ok = priority_clauses(ans)
                 if reqs and (pairs or said_ok):
                     rest, confirmed = _answer_priorities(ctx, reqs, ans)  # before routing: "R3 could" reads like a command
+                    if asked:  # a bare "yes" also answers the analysis questions: keep it, with any detail after it
+                        rest = without_priority_clauses(ans)
                     st.setdefault("answers_seen", []).append(ans)
                     st["priorities_confirmed"] = confirmed
                     if not confirmed:

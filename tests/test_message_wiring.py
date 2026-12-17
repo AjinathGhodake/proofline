@@ -735,3 +735,33 @@ def test_mixed_reply_keeps_leftover_text_end_to_end(orch_env, monkeypatch):
     assert ctx.state["answers"] == ["also add dark mode"]
     assert "also add dark mode" in ctx.state["assumptions"][0]
     assert orch_env.events("priority.aligned")[-1]["unknown"] == ["R99"]
+
+
+def _analysis_ask(orch_env, monkeypatch, reply):
+    ctx = orch_env.ctx
+    ctx.state["assumptions"] = ["Analysis question: Soft-delete loans?"]
+    ctx.state["requirements"] = [{"id": "R3", "text": "Audit", "priority": "should", "why": "", "acceptance": []}]
+    ctx.cfg["ask"]["wait_s"] = 60
+    (ctx.run_dir / "spec").mkdir(exist_ok=True)
+    monkeypatch.setattr(orchestrator.time, "sleep", lambda s: write_answer(orch_env, reply))
+    ask_human(ctx)
+    return ctx
+
+
+@pytest.mark.parametrize("reply", ["yes", "Y", "fine", "ok"])
+def test_bare_yes_to_an_analysis_question_is_also_its_answer(orch_env, monkeypatch, reply):
+    ctx = _analysis_ask(orch_env, monkeypatch, reply)
+    assert ctx.state["priorities_confirmed"] is True
+    assert ctx.state["answers"] == [reply]
+    assert ctx.state["assumptions"][0] == f"Human answer to the open questions: {reply}"
+    assert not orch_env.llm.calls
+
+
+def test_yes_with_detail_to_an_analysis_question_keeps_the_yes(orch_env, monkeypatch):
+    ctx = _analysis_ask(orch_env, monkeypatch, "yes, keep them 30 days")
+    assert ctx.state["answers"] == ["yes, keep them 30 days"]
+
+
+def test_ok_without_analysis_questions_is_not_an_answer(orch_env, monkeypatch):
+    ctx = _prio_ask(orch_env, monkeypatch, "yes")
+    assert ctx.state["priorities_confirmed"] is True and not ctx.state.get("answers")
