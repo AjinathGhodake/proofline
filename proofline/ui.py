@@ -51,6 +51,11 @@ def worker_for_tag(tag: str) -> str:
     return "coder" if t[:1] == "t" and t[1:2].isdigit() else "planner"
 
 
+def _seq(v) -> list:
+    """A list field of an event, or [] when it is missing or not a list (index.built carries files=<count>)."""
+    return v if isinstance(v, (list, tuple)) else []
+
+
 def _feed_text(kind: str, d: dict) -> str:
     task, model = d.get("task", ""), d.get("model", "")
     texts = {
@@ -65,8 +70,8 @@ def _feed_text(kind: str, d: dict) -> str:
         "llm.waiting_for_models": f"All models cooling down, waiting {d.get('seconds', '')} s",
         "llm.endpoint_started": f"Started the local backup model ({d.get('endpoint', '')})",
         "llm.endpoint_restarted": f"The local backup model had crashed: restarted it ({d.get('endpoint', '')})",
-        "context.agent_rules": f"Gave the coder the repo's rules: {', '.join(map(str, d.get('files') or []))}",
-        "context.component_docs": f"Gave the coder the UI kit rules + guides: {', '.join(map(str, d.get('components') or []))}",
+        "context.agent_rules": f"Gave the coder the repo's rules: {', '.join(map(str, _seq(d.get('files'))))}",
+        "context.component_docs": f"Gave the coder the UI kit rules + guides: {', '.join(map(str, _seq(d.get('components'))))}",
         "llm.invalid_output": f"Model output did not parse ({d.get('tag', '')}), asking again",
         "cr.noticed": f"Dispatcher: new story {d.get('cr', '')} from {d.get('source', '')}",
         "cr.applied": f"Planner re-planned for {d.get('cr', '')}",

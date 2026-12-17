@@ -790,3 +790,9 @@ def test_run_state_is_the_truth_not_the_saved_phase():
     assert ui.apply_run_state({"phase": "tasks", "workers": w(), "control": {"running": True, "stopping": True}})["run_state"] == "stopping"
     assert ui.apply_run_state({"phase": "done", "workers": w(), "control": {"running": False}})["run_state"] == "done"
     assert ui.apply_run_state({"phase": "tasks", "heartbeat_age": 30, "workers": w(), "control": None})["run_state"] == "running"
+
+
+def test_feed_text_survives_a_numeric_files_field():
+    # index.built carries files=<count>; the feed must not crash the snapshot on it
+    assert "139" in ui._feed_text("index.built", {"files": 139})
+    assert "AGENTS.md" in ui._feed_text("context.agent_rules", {"files": ["AGENTS.md"]})
