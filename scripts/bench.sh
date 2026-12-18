@@ -19,8 +19,8 @@ fi
 TS="$(date +%Y%m%d-%H%M%S)-$$"
 git -C "$REPO" checkout -b "bench-$TS" "$SHA" || exit 1
 
-TMPDIR_B="$(mktemp -d)"
-RUNDIR="$TMPDIR_B/run"
+# outside /tmp: a reboot must not wipe a run that may need resuming
+RUNDIR="${PROOFLINE_BENCH_DIR:-$HOME/.proofline/bench-runs}/$TS/run"
 mkdir -p "$RUNDIR"
 # beside the original, so relative paths in it (repo, brief) still resolve
 TMPCFG="$(dirname "$CFG")/.bench-$TS.yaml"
