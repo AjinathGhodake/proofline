@@ -1,0 +1,78 @@
+{
+  "label": "Ladder weak d (Haiku only, scouts first, hooks, must budget, migrations gate, USD5 cap)",
+  "tasks_passed": 3,
+  "tasks_total": 13,
+  "prompt_tokens": 5291535,
+  "completion_tokens": 410295,
+  "cache_read": 3502300,
+  "cost_usd": 0.598,
+  "unpriced_calls": 0,
+  "wall_s": 2488,
+  "task_median_s": 132,
+  "strong_calls": 211,
+  "by_phase": {
+    "probe": {
+      "calls": 1,
+      "prompt_tokens": 778,
+      "cost_usd": 0.0002
+    },
+    "analysis-#": {
+      "calls": 1,
+      "prompt_tokens": 8682,
+      "cost_usd": 0.004
+    },
+    "spec-#": {
+      "calls": 1,
+      "prompt_tokens": 10404,
+      "cost_usd": 0.0033
+    },
+    "rank_must-#": {
+      "calls": 1,
+      "prompt_tokens": 2198,
+      "cost_usd": 0.0006
+    },
+    "design-#": {
+      "calls": 1,
+      "prompt_tokens": 6140,
+      "cost_usd": 0.0064
+    },
+    "plan-#": {
+      "calls": 3,
+      "prompt_tokens": 49698,
+      "cost_usd": 0.0177
+    },
+    "T#-a#-scout#-s#": {
+      "calls": 33,
+      "prompt_tokens": 248381,
+      "cost_usd": 0.0422
+    },
+    "T#-oneshot": {
+      "calls": 9,
+      "prompt_tokens": 162277,
+      "cost_usd": 0.0611
+    },
+    "T#-repair": {
+      "calls": 8,
+      "prompt_tokens": 165430,
+      "cost_usd": 0.0552
+    },
+    "T#-s#": {
+      "calls": 147,
+      "prompt_tokens": 4536681,
+      "cost_usd": 0.381
+    },
+    "T#-review-#": {
+      "calls": 6,
+      "prompt_tokens": 100866,
+      "cost_usd": 0.0262
+    }
+  },
+  "by_model": {
+    "cc/haiku": {
+      "calls": 211,
+      "prompt_tokens": 5291535,
+      "completion_tokens": 410295,
+      "cost_usd": 0.598
+    }
+  }
+}

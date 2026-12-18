@@ -32,9 +32,22 @@ Target: with weak models only, pass at least as many tasks as Baseline 2a, at a 
 | Ladder weak (Haiku only) | 5/15 | $0.21 | 1.87M | n/a |
 | Ladder weak b (Haiku only) | 2/12 | $0.51 | 4.97M | 0 (all attempted) |
 | Ladder weak c (Haiku only, analysis + priorities + design + names + hold) | 4/16 | $0.18 | 1.35M | 10 |
+| Ladder weak d (Haiku only, scouts first, hooks, must budget, migrations gate, USD5 cap) ([details](bench/ladder-weak-d-haiku-only-scouts-first-hooks-must-budget-migrations-gate-usd5-cap.json)) | 3/13 | 5,291,535 | 410,295 | 3,502,300 | $0.60 | 0 | 41m 28s | 2m 12s | 211 |
 
 - **Cheapest per passed task so far**, in money and in tokens: $0.18 and 1.35M prompt tokens, against $0.21 and 1.87M for Ladder weak. Total spend $0.72 and 5.38M prompt tokens, about half of run b, because the 10 tasks behind a blocked foundation were held instead of each burning a step budget.
 - **Passed count is not up.** 4 passed against 5. The chain is the limit: T02 (the plan generator) was split, two of its parts passed (T13, T14), and the third (T15, the generate endpoint) blocked, holding T03 to T06 and T08 to T12. T07 was also split; T16 passed, T17 blocked, holding T18.
 - **T01 passed** this time (it blocked in run b), and the must foundation retry fired as designed (T07).
 - **Priorities did not separate anything:** Haiku marked 13 of 14 requirements must. The report counts a requirement delivered only when all its tasks pass, so it shows MUST 0/13.
 - **Next levers:** make the planner mark only the true core as must (a cap, e.g. at most a third), and retry a blocked task that holds back many others with more budget or a split before giving up on its dependants.
+
+
+## Verdict, scouts + hooks + must budget + migrations gate (2026-12-18, Ladder weak d)
+
+Same base (928c323), Haiku only, 20 steps, USD5 cap as run c. 3/13 tasks passed for $0.60 in 41 min (run c: 4/16, $0.72, 74 min). The run ended early: every remaining task was blocked or waited on a blocked one.
+
+- **Must budget worked:** 13 musts cut to 5, and the plan shrank to 10 tasks.
+- **Migration tools worked:** Haiku ran `db:generate` and `git rm` on the broken `0001_voyage_plans.sql` by itself (run c could not). The base already held that broken file from an earlier run.
+- **New blocker, migration file names:** the plan, and later the split tasks, named exact files (`0002_voyage_plans_columns.sql`, `0002_voyage_plans_v2.sql`). Drizzle names files from its journal, so no agent could produce them; the reviewer also asked for "0002 after an unchanged 0001". Fixed for the planner, reviewer and test writers in 304c5e1; splits are not covered yet.
+- **Splits made impossible tasks:** T02's split T11 asked to journal the hand-written 0001 "with drizzle-kit commands only", which drizzle-kit cannot do.
+- **T05 ran out of steps** on a large endpoint change; scouts and step hints did not save it, the split then inherited the file-name problem.
+- **Next levers:** scrub migration names in split tasks too and stop splits asking for journal repairs; split large endpoint tasks before the first attempt.
