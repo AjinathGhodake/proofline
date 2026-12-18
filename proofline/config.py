@@ -84,6 +84,9 @@ DEFAULTS = {
         "review_tests": True,       # let the model correct its own contradictory acceptance test (once, guarded)
         "max_minutes": 12,
         "max_tasks": 12,
+        "recovery": "auto",         # blocked tasks: 'auto' offers recovery options (proofline/recovery.py) | 'off' = today's behaviour
+        "recovery_ask": ["drop_must", "reinterpret"],  # recovery options that ask a person before they are applied
+        "recovery_max_per_task": 3,  # at most this many recovery actions per task
         "full_suite_every": 1,      # run the full suite after every N passed tasks (1 = always)
         "full_suite_max_s": 120,    # if baseline is slower than this, use every 3
         "diff_cap_lines": 800,
