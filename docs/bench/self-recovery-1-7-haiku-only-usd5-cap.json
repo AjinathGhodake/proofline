@@ -1,0 +1,73 @@
+{
+  "label": "Self recovery 1/7 (Haiku only, USD5 cap)",
+  "tasks_passed": 8,
+  "tasks_total": 11,
+  "prompt_tokens": 640629,
+  "completion_tokens": 85190,
+  "cache_read": 211452,
+  "cost_usd": 0.1305,
+  "unpriced_calls": 0,
+  "wall_s": 4321,
+  "task_median_s": 74,
+  "strong_calls": 56,
+  "by_phase": {
+    "probe": {
+      "calls": 1,
+      "prompt_tokens": 777,
+      "cost_usd": 0.0002
+    },
+    "analysis-#": {
+      "calls": 1,
+      "prompt_tokens": 14293,
+      "cost_usd": 0.0046
+    },
+    "spec-#": {
+      "calls": 1,
+      "prompt_tokens": 15586,
+      "cost_usd": 0.0045
+    },
+    "rank_must-#": {
+      "calls": 1,
+      "prompt_tokens": 2531,
+      "cost_usd": 0.0009
+    },
+    "design-#": {
+      "calls": 1,
+      "prompt_tokens": 5521,
+      "cost_usd": 0.0032
+    },
+    "plan-#": {
+      "calls": 1,
+      "prompt_tokens": 20338,
+      "cost_usd": 0.0103
+    },
+    "T#-oneshot": {
+      "calls": 9,
+      "prompt_tokens": 85617,
+      "cost_usd": 0.0267
+    },
+    "T#-review-#": {
+      "calls": 10,
+      "prompt_tokens": 130913,
+      "cost_usd": 0.0312
+    },
+    "T#-repair": {
+      "calls": 5,
+      "prompt_tokens": 51454,
+      "cost_usd": 0.0169
+    },
+    "T#-s#": {
+      "calls": 26,
+      "prompt_tokens": 313599,
+      "cost_usd": 0.0321
+    }
+  },
+  "by_model": {
+    "cc/haiku": {
+      "calls": 56,
+      "prompt_tokens": 640629,
+      "completion_tokens": 85190,
+      "cost_usd": 0.1305
+    }
+  }
+}

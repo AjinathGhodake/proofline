@@ -51,3 +51,6 @@ Same base (928c323), Haiku only, 20 steps, USD5 cap as run c. 3/13 tasks passed 
 - **Splits made impossible tasks:** T02's split T11 asked to journal the hand-written 0001 "with drizzle-kit commands only", which drizzle-kit cannot do.
 - **T05 ran out of steps** on a large endpoint change; scouts and step hints did not save it, the split then inherited the file-name problem.
 - **Next levers:** scrub migration names in split tasks too and stop splits asking for journal repairs; split large endpoint tasks before the first attempt.
+| Self recovery 1/7 (Haiku only, USD5 cap) ([details](bench/self-recovery-1-7-haiku-only-usd5-cap.json)) | 8/11 | 640,629 | 85,190 | 211,452 | $0.13 | 0 | 72m 01s | 1m 14s | 56 |
+| Self faster checks (Haiku only, USD5 cap) ([details](bench/self-faster-checks-haiku-only-usd5-cap.json)) | 10/10 | 946,846 | 74,301 | 388,602 | $0.15 | 0 | 29m 09s | 0m 31s | 46 |
+| Self recovery 1b/7 (Haiku only, USD5 cap) ([details](bench/self-recovery-1b-7-haiku-only-usd5-cap.json)) | 0/10 | 1,707,611 | 207,081 | 947,152 | $0.27 | 0 | 58m 00s | n/a | 128 |
