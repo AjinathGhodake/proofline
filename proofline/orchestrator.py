@@ -274,11 +274,14 @@ def phase_baseline(ctx: Ctx, watcher):
     ctx.beat("baseline tests")
     r1 = gates.run_tests(ctx)
     failing, flaky = set(r1.get("failing", [])), set()
+    rerun_mode = None
     if (r1.get("failed") or r1.get("errors") or r1.get("code")) and not r1.get("timed_out") and r1.get("parsed"):
         ctx.beat("baseline tests (rerun for flakes)")
-        r2 = gates.run_tests(ctx)
+        files = gates.failing_test_files(sorted(failing))
+        rerun_mode = "full" if files is None else "targeted"
+        r2 = gates.run_tests(ctx, files)
         f2 = set(r2.get("failing", []))
-        flaky = failing ^ f2
+        flaky = failing - f2
         failing = failing & f2
     no_runner = (not r1.get("parsed") and r1.get("code") not in (0, 5)
                  and ("not found" in r1.get("output", "") or r1.get("code") == 127))
@@ -298,6 +301,10 @@ def phase_baseline(ctx: Ctx, watcher):
                   + " | ".join(hints)[:300] + "\n", flush=True)
     base = {k: r1.get(k) for k in ("passed", "failed", "errors", "skipped", "code", "parsed", "duration", "cmd", "timed_out")}
     base.update(failing=sorted(failing), flaky=sorted(flaky))
+    if rerun_mode:
+        flake_result = {"flaky": sorted(flaky), "pre_existing": sorted(failing), "rerun_mode": rerun_mode}
+        base["baseline_flake_result"] = flake_result
+        st["baseline_flake_result"] = flake_result
     st["baseline"] = base
     write_json(ctx.run_dir / "baseline.json", base | {"output_tail": trim_output(r1.get("output", ""), 4000)})
     ctx.ev.emit("baseline.done", result=gates.summarize(r1), pre_existing_failures=len(failing), flaky=len(flaky),

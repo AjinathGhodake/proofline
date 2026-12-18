@@ -6,6 +6,7 @@ import posixpath
 import re
 import shlex
 import shutil
+import tomllib
 from pathlib import Path
 
 TEST_PATH = re.compile(
@@ -93,7 +94,12 @@ def detect(root, ex: dict) -> dict:
                 parts.append(f"({uvp} -e . || {uvp} .)")
         base = f"{py} -m pytest -q -rfE -p no:cacheprovider"
         lint = f"{py} -m ruff check {{files}}" if "ruff" in _read(root, "pyproject.toml") else ""
-        tc.update(lang="python", framework="pytest", install=" && ".join(parts), test=base,
+        try:
+            xdist = has_xdist(str(root))
+        except Exception:  # detection must never break the toolchain: keep the plain command
+            xdist = False
+        tc.update(lang="python", framework="pytest", install=" && ".join(parts),
+                  test=base + (" -n auto" if xdist else ""),
                   test_one=base + " {files}", lint=lint)
     elif (root / "pom.xml").exists():
         tc.update(lang="java", framework="maven", install="mvn -q -B -DskipTests install",
@@ -185,6 +191,27 @@ def _pkg_framework(d: Path) -> str:
     deps = {**pkg.get("dependencies", {}), **pkg.get("devDependencies", {})}
     script = (pkg.get("scripts") or {}).get("test", "")
     return "vitest" if "vitest" in script or "vitest" in deps else "jest" if "jest" in script or "jest" in deps else "npm"
+
+
+_XDIST_LINE = re.compile(r"^\s*pytest[-_.]xdist(?![\w-])", re.I | re.M)
+
+
+def has_xdist(root: str) -> bool:
+    """True if pytest-xdist is declared in pyproject.toml extras or dependency groups, requirements*.txt or setup.cfg."""
+    base = Path(root)
+    try:
+        data = tomllib.loads(_read(base, "pyproject.toml"))
+        groups = [*((data.get("project") or {}).get("optional-dependencies") or {}).values(),
+                  *(data.get("dependency-groups") or {}).values()]
+        for g in groups:
+            if isinstance(g, list) and any(isinstance(r, str) and _XDIST_LINE.match(r) for r in g):
+                return True
+        for p in sorted(base.glob("requirements*.txt")):
+            if _XDIST_LINE.search(p.read_text(encoding="utf-8", errors="replace")):
+                return True
+        return bool(_XDIST_LINE.search(_read(base, "setup.cfg")))
+    except (OSError, ValueError, AttributeError, TypeError):
+        return False
 
 
 def test_one_cmd(tc: dict, files: list[str]) -> str:

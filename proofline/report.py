@@ -16,6 +16,10 @@ STATUS_ICON = {"passed": "✅", "already-satisfied": "☑️", "blocked": "⛔",
                "stale": "♻️", "superseded": "↷", "removed": "🗑"}
 
 
+def full_suite_summary(runs: list[float]) -> str:
+    return f"full-suite checks: {len(runs)} runs, {sum(runs) / 60:.1f} min"
+
+
 def _dur(a, b):
     if not a or not b:
         return ""
@@ -123,6 +127,7 @@ def build(ctx_like, final: dict | None = None, events_path: Path | None = None) 
         "browser": st.get("browser"),
         "questions": [e["data"] for e in events if e["kind"] == "human.question"],
         "answers": st.get("answers", []),
+        "full_suite_runs": st.get("full_suite_runs", []),
         "messages": [{"text": m.get("text", ""), "read_as": (m.get("route") or {}).get("read_as", ""),
                       "kind": (m.get("route") or {}).get("kind", ""), "outcome": m.get("outcome", ""),
                       "reply": m.get("reply", ""), "at": m.get("at")} for m in st.get("messages", [])],
@@ -163,7 +168,8 @@ def _messages_md(r: dict) -> list[str]:
 def render_md(r: dict) -> str:
     L = [f"# {r['title']}", "", f"**Verdict: {r['verdict']}** · tasks {r['tasks_done']}/{r['tasks_total']} · "
          f"change requests {sum(1 for c in r['crs'] if c.get('status') == 'applied')}/{len(r['crs'])} applied · "
-         f"human interventions: {r['human_interventions']} · wall time {r['wall_time']}", ""]
+         f"human interventions: {r['human_interventions']} · wall time {r['wall_time']}",
+         full_suite_summary(r.get("full_suite_runs", [])), ""]
     b, f = r["baseline"], r.get("final_tests") or {}
     L += ["## Tests", f"- Baseline: {b.get('passed')} passed, {b.get('failed')} failed, {b.get('errors')} errors (`{b.get('cmd')}`)",
           f"- Final: {f.get('passed')} passed, {f.get('failed')} failed, {f.get('errors')} errors" if f else "- Final: not run",
@@ -241,7 +247,8 @@ def render_html(r: dict) -> str:
     H = [f"<!doctype html><meta charset=utf-8><title>{_e(r['title'])}</title><style>{CSS}</style><main>",
          f"<h1>{_e(r['title'])}</h1><div class=muted>{_e(r['team'])} · started {clock(r['started_at']) if r['started_at'] else ''} · "
          f"start <code>{_e((r['start_sha'] or '')[:10])}</code> → final <code>{_e((r['final_sha'] or '')[:10])}</code></div>",
-         "<div class=bar>" + "".join(f"<div class=tile>{v}<span>{k}</span></div>" for v, k in tiles) + "</div>"]
+         "<div class=bar>" + "".join(f"<div class=tile>{v}<span>{k}</span></div>" for v, k in tiles) + "</div>",
+         f"<p class=muted>{_e(full_suite_summary(r.get('full_suite_runs', [])))}</p>"]
     H.append("<h2>Tests</h2><table><tr><th></th><th>passed</th><th>failed</th><th>errors</th><th>command</th></tr>"
              f"<tr><td>Baseline (before)</td><td>{_e(b.get('passed'))}</td><td>{_e(b.get('failed'))}</td><td>{_e(b.get('errors'))}</td><td><code>{_e(b.get('cmd'))}</code></td></tr>"
              f"<tr><td>Final (after)</td><td>{_e(f.get('passed'))}</td><td>{_e(f.get('failed'))}</td><td>{_e(f.get('errors'))}</td><td><code>{_e(f.get('cmd'))}</code></td></tr></table>")

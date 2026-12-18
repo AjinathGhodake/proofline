@@ -569,7 +569,11 @@ def _run(ctx, t, base, kws, deadline) -> str:
             t["tests_added"] = test_files
             t.setdefault("tests_created", [])
             if verdict == "already":
-                full = gates.run_tests(ctx) if ctx.full_suite_now() else None
+                full = None
+                if ctx.full_suite_now():
+                    t0 = time.monotonic()
+                    full = gates.run_tests(ctx)
+                    gates.record_full_suite_run(ctx.state, time.monotonic() - t0)
                 if full is None or not gates.regressions(ctx.state["baseline"], full, stale_tests):
                     sha = ctx.git.commit_all(commit_message(t, already=True))
                     return _finish(ctx, t, "already-satisfied", "behaviour already present; acceptance test added", sha)

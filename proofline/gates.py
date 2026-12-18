@@ -36,6 +36,22 @@ def forbidden_reason(path: str) -> str | None:
     return None
 
 
+def failing_test_files(test_ids: list[str]) -> list[str] | None:
+    """The distinct files of these pytest test ids, in order. None when an id has no file part or there are more than 20 files."""
+    files: list[str] = []
+    for tid in test_ids:
+        file = tid.split("::", 1)[0].strip()
+        if not file or "::" not in tid:
+            return None
+        if file not in files:
+            files.append(file)
+    return files if len(files) <= 20 else None
+
+
+def record_full_suite_run(state: dict, seconds: float) -> None:
+    state.setdefault("full_suite_runs", []).append(float(seconds))
+
+
 def run_tests(ctx, files: list[str] | None = None, timeout: float | None = None) -> dict:
     tc = ctx.tc
     if not tc.get("test"):

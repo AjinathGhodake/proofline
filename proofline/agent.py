@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import time
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -80,7 +81,11 @@ def check_gates(ctx, t: dict, base: str, tb: Toolbox) -> GateResult:
             out = test_res.get("output", "")
             return _fail("acceptance test red", f"the acceptance test still fails ({gates.summarize(test_res)}):\n"
                          + trim_output(out, GATE_OUT) + env_hint(out))
-    full = gates.run_tests(ctx) if ctx.full_suite_now() else None
+    full = None
+    if ctx.full_suite_now():
+        started = time.monotonic()
+        full = gates.run_tests(ctx)
+        gates.record_full_suite_run(ctx.state, time.monotonic() - started)
     if full is not None:
         reg = gates.regressions(ctx.state["baseline"], full, stale + (ctx.stale_test_files(t) if removal else []))
         if reg:
