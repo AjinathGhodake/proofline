@@ -94,3 +94,22 @@ Scripted unit tests built from today's runs:
 - T06's test draws a `[weak test]` objection;
 - an empty design shows up in the report's "Degraded" section;
 - a nested `apps/api/CLAUDE.md` reaches a task that edits `apps/api/src/x.ts`, and not a task that edits only `apps/web`.
+
+## Addendum: opencode, analysed with REA (2026-12-18)
+
+`sst/opencode` (MIT, commit `68968fcc`). REA's JavaScript application analysis ran on 16 harness files in `packages/core/src` (session runner, step, retry, run coordinator, compaction, subagents, tool runtime, permission policy, instruction loading). It parsed all 16 and recovered about 1,180 call relations and 26,000 data-flow relations. The control flow was then read from that source.
+
+**What it confirms in Parts 1–3:**
+- **A step returns a typed outcome.** It is one of `Completed`, `Retry`, `RecoverFull`, `Compacted`, `TrimMedia`, `RequireSignature` or `OutputLimit`, and the loop dispatches on it (`session/runner/llm.ts`, `Outcome.$match`). Proofline's recovery menu is the same idea one level up.
+- **Each recovery is a one-shot flag**, or a small counter that runs down: `recoverOverflow`, `recoverSignature`, `recoverContinuation`, `mediaRecoveries`. That is Part 1's "each way forward at most once".
+- **Retry is decided by code, then a hook may veto it or change the delay**, and the result is normalised and bounded (`session/runner/retry.ts`). That is Part 1's fenced decision.
+- **`AGENTS.md`, or `CLAUDE.md` standing in for it, is loaded per working directory**, walking ancestors up to the project root. Modules carry their own architecture notes for agents (`packages/core/src/tool/AGENTS.md`). That is Part 4 F.
+
+**What it adds:**
+
+| Pattern in opencode | Proofline today | Change (Task) |
+|---|---|---|
+| A **streak limit**: three truncated replies in a row become a hard `StepFailedError`, not another "continue" | A task's agent loop can repeat the same failing gate until its step budget runs out (T13 used 60 steps across rungs) | **G.** The same gate failure 3 times in a row ends the rung early with `blocked: repeated <gate>`, and recovery decides (30) |
+| **Instruction changes are announced**: a changed or removed instruction file is rendered to the model as changed ("…no longer apply") | Part 3 rebuilds `docs/decisions.md`, but a running task's agent is not told that a decision it used was superseded | **H.** A decision superseded while a task is running reaches that agent as a note before its next step: "D<old> was superseded by D<new>: <answer>" (31) |
+| **Permissions as ordered rules** (action and resource wildcards, last match wins, `deny > ask > allow`) | Part 3's probe allowlist is a hand-written function | Builder note for Task 15: write `read_only` as an ordered rule list in that style, not nested ifs |
+| **Bounded resume**: a turn interrupted repeatedly is ended, not resumed forever | The watchdog restarts a run; the number of resumes of the same task is not capped | Folded into Task 30: a task resumed 2 times after a crash is marked blocked with "interrupted repeatedly" |

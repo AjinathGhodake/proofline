@@ -807,3 +807,42 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the focused tests, then the full suite.
 - [ ] **Step 5: Commit** with the message `Context: the repo's CLAUDE.md, AGENTS.md and rules are read first`.
+
+### Task 30: Streak limits — a repeated failure ends the rung early
+
+**Files:**
+- Modify: `proofline/agent.py` (the step loop), `proofline/orchestrator.py` (resume of a `running` task)
+- Test: `tests/test_agent_loop.py`
+
+**Interfaces:**
+- **In the agent loop:** keep `t["gate_streak"] = {"gate": str, "count": int}`. Each failed gate check (the `GateResult.reason` of a `test`, `check` or done-gate run) with the same reason as the last one increments the count; any other result resets it. At 3, the rung ends with `end("blocked", f"repeated {reason} (3 times in a row)")`, without using its remaining steps.
+- **On resume:** a task found `running` at run start gets `t["resumes"] += 1`. At 2, it is set `blocked` with the note "interrupted repeatedly; not resumed again", and recovery decides.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_same_gate_three_times_ends_rung`
+  - `test_different_gate_resets_streak`
+  - `test_task_resumed_twice_is_blocked`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Agent: a repeated gate failure or resume ends early and goes to recovery`.
+
+### Task 31: A superseded decision is announced to the running agent
+
+**Files:**
+- Modify: `proofline/knowledge.py` (`changes_since`), `proofline/agent.py` (inject before each step)
+- Test: `tests/test_knowledge.py`
+
+**Interfaces:**
+- **Produces:** `knowledge.changes_since(st, seq: int) -> tuple[list[str], int]` returns one line per entry superseded or newly confirmed after `seq` (`st["decisions_seq"]` increments on every change), and the current seq.
+  - Superseded: "D<old> was superseded by D<new>: <answer>".
+  - Confirmed: "D<n> is now confirmed: <answer>".
+- **In the agent loop:** before each model call, lines for decisions that the task lists, or that name a file the task touches, are added to the next user message as `DECISION UPDATE:` lines. The agent's seq is then advanced.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_changes_since_reports_supersede`
+  - `test_agent_gets_decision_update_once`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Agent: a superseded decision is announced before the next step`.
