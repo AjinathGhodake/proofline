@@ -1,0 +1,118 @@
+<!doctype html><meta charset=utf-8><title>Proofline run report</title><style>
+body{font:14px/1.5 -apple-system,Segoe UI,Roboto,sans-serif;margin:0;background:#0f1115;color:#e6e6e6}
+main{max-width:1100px;margin:0 auto;padding:24px}
+h1{margin:0 0 4px;font-size:24px} h2{margin:28px 0 8px;font-size:18px;border-bottom:1px solid #2a2f3a;padding-bottom:4px}
+.bar{display:flex;gap:12px;flex-wrap:wrap;margin:16px 0}
+.tile{background:#171a21;border:1px solid #2a2f3a;border-radius:8px;padding:10px 14px;min-width:130px}
+.tile b{display:block;font-size:22px} .tile span{color:#9aa3b2;font-size:12px}
+.PASS{color:#4ade80} .PARTIAL{color:#fbbf24} .FAIL{color:#f87171}
+table{border-collapse:collapse;width:100%;font-size:13px} td,th{border-bottom:1px solid #2a2f3a;padding:6px 8px;text-align:left;vertical-align:top}
+th{color:#9aa3b2;font-weight:600} code{background:#1d212b;padding:1px 4px;border-radius:4px;font-size:12px}
+.muted{color:#9aa3b2} pre{background:#171a21;padding:10px;border-radius:6px;white-space:pre-wrap;font-size:12px}
+.cr{background:#171a21;border:1px solid #3b3f4a;border-left:4px solid #60a5fa;border-radius:8px;padding:12px;margin:10px 0}
+</style><main>
+<h1>Proofline run report</h1><div class=muted> · started 11:28:15 AM · start <code>e91218b107</code> → final <code>bf451f75fb</code></div>
+<div class=bar><div class=tile><b class='PARTIAL'>PARTIAL</b><span>verdict</span></div><div class=tile><b>8/11</b><span>tasks done</span></div><div class=tile><b>0/0</b><span>change requests applied</span></div><div class=tile><b>715 → 724</b><span>tests passing (before → after)</span></div><div class=tile><b>0</b><span>new failures vs baseline</span></div><div class=tile><b>0</b><span>human interventions</span></div><div class=tile><b>72m 01s</b><span>wall time</span></div></div>
+<h2>Tests</h2><table><tr><th></th><th>passed</th><th>failed</th><th>errors</th><th>command</th></tr><tr><td>Baseline (before)</td><td>715</td><td>4</td><td>0</td><td><code>.venv/bin/python -m pytest -q -p no:cacheprovider</code></td></tr><tr><td>Final (after)</td><td>724</td><td>4</td><td>0</td><td><code>.venv/bin/python -m pytest -q -p no:cacheprovider</code></td></tr></table>
+<p class=muted>Pre-existing failures, quarantined and not counted against the factory: tests/test_e2e.py::test_full_run_with_change_request, tests/test_fallback.py::test_crashed_local_server_is_restarted, tests/test_ui.py::test_restart_stops_a_terminal_run_then_starts_fresh, tests/test_ui.py::test_stop_ends_only_this_configs_run_tree</p>
+<h2>Priorities</h2><ul><li>MUST 5/5 delivered</li><li>SHOULD 5/9 delivered</li><li>COULD 0/0 delivered</li></ul><p class=muted>Priorities confirmed by a person: no</p>
+<h2>Traceability: requirement → task → commit → test</h2><table><tr><th>Req</th><th>Task</th><th>Status</th><th>Attempts</th><th>Commit</th><th>Acceptance test</th><th>Result</th><th>Steps</th><th>Models</th></tr>
+<tr><td>R13</td><td>T01 Add recovery keys to config DEFAULTS</td><td>✅ passed</td><td>0</td><td><code>831b6346</code></td><td>tests/test_units_t01.py</td><td>1 passed, 0 failed, 0 errors</td><td></td><td></td></tr>
+<tr><td>R1,R2</td><td>T02 Create recovery module with MENU and NO_ATTEMPT</td><td>✅ passed</td><td>0</td><td><code>d9c8e39f</code></td><td>tests/test_recovery.py</td><td>1 passed, 0 failed, 0 errors</td><td></td><td></td></tr>
+<tr><td>R3,R4</td><td>T03 allowed_options skeleton: off setting and per-task cap</td><td>✅ passed</td><td>0</td><td><code>9e32a41a</code></td><td>tests/test_recovery_t03.py</td><td>719 passed, 4 failed, 0 errors</td><td></td><td></td></tr>
+<tr><td>R5</td><td>T04 allowed_options removes options already used on the task</td><td>✅ passed</td><td>0</td><td><code>8f7f8738</code></td><td>tests/test_recovery_t04.py</td><td>1 passed, 0 failed, 0 errors</td><td></td><td></td></tr>
+<tr><td>R6</td><td>T05 Time-short rule restricts allowed options to NO_ATTEMPT</td><td>✅ passed</td><td>1</td><td><code>7b4d2769</code></td><td>tests/test_recovery_t05.py</td><td>1 passed, 0 failed, 0 errors</td><td>7</td><td>cc/haiku</td></tr>
+<tr><td>R7</td><td>T06 Blocked CAP reason restricts options to NO_ATTEMPT</td><td>✅ passed</td><td>0</td><td><code>d3bcdf33</code></td><td>tests/test_recovery_t06.py</td><td>722 passed, 4 failed, 0 errors</td><td></td><td></td></tr>
+<tr><td>R11</td><td>T07 dependants returns pending tasks that depend on a task id</td><td>✅ passed</td><td>1</td><td><code>e2e3f528</code></td><td>tests/test_recovery_t07.py</td><td>1 passed, 0 failed, 0 errors</td><td>7</td><td>cc/haiku</td></tr>
+<tr><td>R12</td><td>T08 consumers returns dependants that consume the task&#x27;s produces</td><td>✅ passed</td><td>1</td><td><code>bf451f75</code></td><td>tests/test_recovery_t08.py</td><td>1 passed, 0 failed, 0 errors</td><td>10</td><td>cc/haiku</td></tr>
+<tr><td>R9</td><td>T09 replan_later offered only when the task has a dependant</td><td>⛔ blocked</td><td>1</td><td><code></code></td><td></td><td></td><td>2</td><td>cc/haiku</td></tr>
+<tr><td>R8</td><td>T10 defer offered only for should or could tasks with no consumers</td><td>⛔ blocked</td><td>0</td><td><code></code></td><td></td><td></td><td></td><td></td></tr>
+<tr><td>R10</td><td>T11 more_steps offered only below double the configured max_steps</td><td>⛔ blocked</td><td>0</td><td><code></code></td><td></td><td></td><td></td><td></td></tr>
+</table>
+<h2>Requirements (v1)</h2><table><tr><th>ID</th><th>Requirement</th><th>Acceptance</th></tr>
+<tr><td>R1</td><td>The recovery module defines MENU as the tuple of option names in the exact order rewrite, split, more_steps, fix_base, replan_later, defer, drop, reinterpret.</td><td>WHEN the recovery module is imported THEN MENU equals (&#x27;rewrite&#x27;, &#x27;split&#x27;, &#x27;more_steps&#x27;, &#x27;fix_base&#x27;, &#x27;replan_later&#x27;, &#x27;defer&#x27;, &#x27;drop&#x27;, &#x27;reinterpret&#x27;)</td></tr>
+<tr><td>R2</td><td>The recovery module defines NO_ATTEMPT as the tuple (&#x27;drop&#x27;, &#x27;defer&#x27;, &#x27;replan_later&#x27;).</td><td>WHEN the recovery module is imported THEN NO_ATTEMPT equals (&#x27;drop&#x27;, &#x27;defer&#x27;, &#x27;replan_later&#x27;)</td></tr>
+<tr><td>R3</td><td>allowed_options returns an empty list when the tasks.recovery config value is &#x27;off&#x27;.</td><td>WHEN cfg.tasks.recovery is &#x27;off&#x27; THEN allowed_options returns []</td></tr>
+<tr><td>R4</td><td>allowed_options returns an empty list when the number of options already used on the task reaches tasks.recovery_max_per_task.</td><td>WHEN the task has 3 entries in recovery_used and recovery_max_per_task is 3 THEN allowed_options returns []</td></tr>
+<tr><td>R5</td><td>allowed_options removes every option listed in the task&#x27;s recovery_used from the menu and keeps the remaining options in MENU order.</td><td>WHEN the task&#x27;s recovery_used is [&#x27;rewrite&#x27;] and the other rules allow all options THEN the result contains no &#x27;rewrite&#x27; and its order matches MENU order</td></tr>
+<tr><td>R6</td><td>allowed_options restricts the result to NO_ATTEMPT options when time is short, meaning stop_new_at minus now is less than max_minutes times 60 times 0.5.</td><td>WHEN now is within max_minutes * 30 seconds of stop_new_at() THEN the result is a subset of NO_ATTEMPT<br>WHEN now is further than max_minutes * 30 seconds before stop_new_at() THEN time shortness does not restrict the result</td></tr>
+<tr><td>R7</td><td>allowed_options restricts the result to NO_ATTEMPT options when the task&#x27;s blocked_reason equals ladder.CAP.</td><td>WHEN the task&#x27;s blocked_reason equals ladder.CAP THEN the result is a subset of NO_ATTEMPT</td></tr>
+<tr><td>R8</td><td>allowed_options offers &#x27;defer&#x27; only when the task has a priority of &#x27;should&#x27; or &#x27;could&#x27; and no consumers.</td><td>WHEN the task priority is &#x27;must&#x27; THEN &#x27;defer&#x27; is not in the result<br>WHEN the task has at least one consumer THEN &#x27;defer&#x27; is not in the result<br>WHEN the task priority is &#x27;should&#x27; or &#x27;could&#x27; and it has no consumers THEN &#x27;defer&#x27; is allowed if it is otherwise permitted</td></tr>
+<tr><td>R9</td><td>allowed_options offers &#x27;replan_later&#x27; only when the task has at least one dependant.</td><td>WHEN the task has no dependants THEN &#x27;replan_later&#x27; is not in the result<br>WHEN the task has at least one dependant THEN &#x27;replan_later&#x27; is allowed if it is otherwise permitted</td></tr>
+<tr><td>R10</td><td>allowed_options offers &#x27;more_steps&#x27; only when the task&#x27;s max_steps (or the config default when unset) is less than twice tasks.max_steps.</td><td>WHEN int(max_steps or cfg) is at least 2 times cfg THEN &#x27;more_steps&#x27; is not in the result<br>WHEN int(max_steps or cfg) is less than 2 times cfg THEN &#x27;more_steps&#x27; is allowed if it is otherwise permitted</td></tr>
+<tr><td>R11</td><td>dependants returns the pending tasks whose dep_ids contain the given task id.</td><td>WHEN a pending task lists tid in dep_ids THEN dependants includes that task<br>WHEN a task that is not pending lists tid in dep_ids THEN dependants excludes that task</td></tr>
+<tr><td>R12</td><td>consumers returns the dependants whose consumes list shares at least one name with the task&#x27;s produces list.</td><td>WHEN a dependant&#x27;s consumes shares a name with t[&#x27;produces&#x27;] THEN consumers includes that dependant<br>WHEN no dependant&#x27;s consumes shares a name with t[&#x27;produces&#x27;] THEN consumers is empty</td></tr>
+<tr><td>R13</td><td>The tasks config section defaults recovery to &#x27;auto&#x27;, recovery_ask to [&#x27;drop_must&#x27;, &#x27;reinterpret&#x27;], and recovery_max_per_task to 3, each with a one-line comment in config.py&#x27;s style.</td><td>WHEN the default configuration is loaded THEN tasks.recovery equals &#x27;auto&#x27;, tasks.recovery_ask equals [&#x27;drop_must&#x27;, &#x27;reinterpret&#x27;] and tasks.recovery_max_per_task equals 3</td></tr>
+<tr><td>R14</td><td>The recovery tests cover the menu order, the per-task cap, the time-short rule, the CAP rule, the defer rule, the more_steps cap and the off setting.</td><td>WHEN tests/test_recovery.py is run with the venv pytest THEN the seven named tests test_menu_order_and_used_removed, test_cap_of_decisions_per_task, test_time_short_allows_only_no_attempt_options, test_cap_blocked_only_no_attempt, test_defer_needs_should_or_could_and_no_consumer, test_more_steps_capped_at_double and test_recovery_off_allows_nothing exist and pass</td></tr>
+</table>
+<h2>Models and usage</h2><p>56 calls · 56 ok · 0 failed/retried · 0 cache hits · 640,629 prompt + 85,190 completion tokens</p><table><tr><th>Model</th><th>ok</th><th>failed</th><th>tokens</th><th>avg latency</th></tr>
+<tr><td><code>cc/haiku</code></td><td>56</td><td>0</td><td>725,819</td><td>8.5s</td></tr>
+</table>
+<h2>Timeline</h2><table>
+<tr><td class=muted>11:28:15 AM</td><td><code>run.start</code></td><td>start_sha=e91218b1076fb0225eaaadbb022fc14b00516338, branch=bench-20261218-112815-1378723, hard_stop=12:43:15 PM, config_hash=429ba08c9b718d36b5b3011c087f25703463961dda41768a6c2f63809166e751, pid=1378792, stdin_is_tty=Fal</td></tr>
+<tr><td class=muted>11:28:17 AM</td><td><code>run.probe</code></td><td>model=cc/haiku, json_ok=True, latency_s=2.1</td></tr>
+<tr><td class=muted>11:28:17 AM</td><td><code>phase.baseline</code></td><td></td></tr>
+<tr><td class=muted>11:44:52 AM</td><td><code>phase.analysis</code></td><td></td></tr>
+<tr><td class=muted>11:45:09 AM</td><td><code>phase.spec</code></td><td></td></tr>
+<tr><td class=muted>11:45:28 AM</td><td><code>phase.plan</code></td><td></td></tr>
+<tr><td class=muted>11:46:37 AM</td><td><code>phase.tasks</code></td><td>pending=11</td></tr>
+<tr><td class=muted>11:46:37 AM</td><td><code>task.start</code></td><td>task=T01, title=Add recovery keys to config DEFAULTS</td></tr>
+<tr><td class=muted>11:46:49 AM</td><td><code>task.oneshot</code></td><td>task=T01, model=cc/haiku, ok=True, reason=</td></tr>
+<tr><td class=muted>11:46:49 AM</td><td><code>task.passed</code></td><td>task=T01, note=ladder: oneshot, commit=831b6346d1d4273810913d92c087969d6e999939, seconds=12.2</td></tr>
+<tr><td class=muted>11:46:49 AM</td><td><code>task.start</code></td><td>task=T02, title=Create recovery module with MENU and NO_ATTEMPT</td></tr>
+<tr><td class=muted>11:46:57 AM</td><td><code>task.oneshot</code></td><td>task=T02, model=cc/haiku, ok=True, reason=</td></tr>
+<tr><td class=muted>11:46:57 AM</td><td><code>task.passed</code></td><td>task=T02, note=ladder: oneshot, commit=d9c8e39f61777ac424892db6fd3aad64b43a6d48, seconds=7.7</td></tr>
+<tr><td class=muted>11:46:57 AM</td><td><code>task.start</code></td><td>task=T03, title=allowed_options skeleton: off setting and per-task cap</td></tr>
+<tr><td class=muted>11:54:24 AM</td><td><code>task.oneshot</code></td><td>task=T03, model=cc/haiku, ok=True, reason=</td></tr>
+<tr><td class=muted>11:54:24 AM</td><td><code>task.passed</code></td><td>task=T03, note=ladder: oneshot, commit=9e32a41a37edd23ee91588b83d0bf3b2d0dacb31, seconds=446.9</td></tr>
+<tr><td class=muted>11:54:24 AM</td><td><code>checkpoint.green</code></td><td>tag=proofline/cp-1, sha=9e32a41a37edd23ee91588b83d0bf3b2d0dacb31</td></tr>
+<tr><td class=muted>11:54:24 AM</td><td><code>task.start</code></td><td>task=T04, title=allowed_options removes options already used on the task</td></tr>
+<tr><td class=muted>11:54:47 AM</td><td><code>task.oneshot</code></td><td>task=T04, model=cc/haiku, ok=True, reason=</td></tr>
+<tr><td class=muted>11:54:47 AM</td><td><code>task.passed</code></td><td>task=T04, note=ladder: oneshot, commit=8f7f873847c7e670d99e03d81f6af10135e8b976, seconds=23.4</td></tr>
+<tr><td class=muted>11:54:47 AM</td><td><code>task.start</code></td><td>task=T05, title=Time-short rule restricts allowed options to NO_ATTEMPT</td></tr>
+<tr><td class=muted>11:54:57 AM</td><td><code>task.oneshot</code></td><td>task=T05, model=cc/haiku, ok=False, reason=test passes before the change</td></tr>
+<tr><td class=muted>11:55:11 AM</td><td><code>task.repair</code></td><td>task=T05, model=cc/haiku, ok=False, reason=no acceptance test</td></tr>
+<tr><td class=muted>11:55:59 AM</td><td><code>task.passed</code></td><td>task=T05, note=agent: 7 steps, commit=7b4d27699bd617a2fe258d2177e6d7aaf29c19cf, seconds=72.1</td></tr>
+<tr><td class=muted>11:55:59 AM</td><td><code>task.start</code></td><td>task=T06, title=Blocked CAP reason restricts options to NO_ATTEMPT</td></tr>
+<tr><td class=muted>12:03:26 PM</td><td><code>task.oneshot</code></td><td>task=T06, model=cc/haiku, ok=False, reason=regression</td></tr>
+<tr><td class=muted>12:10:59 PM</td><td><code>task.repair</code></td><td>task=T06, model=cc/haiku, ok=True, reason=</td></tr>
+<tr><td class=muted>12:10:59 PM</td><td><code>task.passed</code></td><td>task=T06, note=ladder: repair, commit=d3bcdf330b182eb0b3e9d7c546cd3e590f1dd307, seconds=899.4</td></tr>
+<tr><td class=muted>12:10:59 PM</td><td><code>checkpoint.green</code></td><td>tag=proofline/cp-2, sha=d3bcdf330b182eb0b3e9d7c546cd3e590f1dd307</td></tr>
+<tr><td class=muted>12:10:59 PM</td><td><code>task.start</code></td><td>task=T07, title=dependants returns pending tasks that depend on a task id</td></tr>
+<tr><td class=muted>12:11:32 PM</td><td><code>task.oneshot</code></td><td>task=T07, model=cc/haiku, ok=False, reason=review</td></tr>
+<tr><td class=muted>12:11:42 PM</td><td><code>task.repair</code></td><td>task=T07, model=cc/haiku, ok=False, reason=edits did not apply</td></tr>
+<tr><td class=muted>12:12:16 PM</td><td><code>task.passed</code></td><td>task=T07, note=agent: 7 steps, commit=e2e3f528cfa510f01cdbc6d061d6413b53a97a3a, seconds=77.6</td></tr>
+<tr><td class=muted>12:12:17 PM</td><td><code>task.start</code></td><td>task=T08, title=consumers returns dependants that consume the task&#x27;s produces</td></tr>
+<tr><td class=muted>12:12:29 PM</td><td><code>task.oneshot</code></td><td>task=T08, model=cc/haiku, ok=False, reason=test passes before the change</td></tr>
+<tr><td class=muted>12:12:44 PM</td><td><code>task.repair</code></td><td>task=T08, model=cc/haiku, ok=False, reason=no acceptance test</td></tr>
+<tr><td class=muted>12:13:58 PM</td><td><code>task.passed</code></td><td>task=T08, note=agent: 10 steps, commit=bf451f75fb76069adab4d5f09415b19561311c38, seconds=101.4</td></tr>
+<tr><td class=muted>12:13:58 PM</td><td><code>task.start</code></td><td>task=T09, title=replan_later offered only when the task has a dependant</td></tr>
+<tr><td class=muted>12:21:26 PM</td><td><code>task.oneshot</code></td><td>task=T09, model=cc/haiku, ok=False, reason=regression</td></tr>
+<tr><td class=muted>12:28:53 PM</td><td><code>task.repair</code></td><td>task=T09, model=cc/haiku, ok=False, reason=regression</td></tr>
+<tr><td class=muted>12:29:04 PM</td><td><code>task.blocked</code></td><td>task=T09, note=task time budget used up, commit=, seconds=905.8</td></tr>
+<tr><td class=muted>12:29:04 PM</td><td><code>task.held</code></td><td>task=T10</td></tr>
+<tr><td class=muted>12:29:04 PM</td><td><code>task.held</code></td><td>task=T11</td></tr>
+<tr><td class=muted>12:36:19 PM</td><td><code>checkpoint.green</code></td><td>tag=proofline/cp-3, sha=bf451f75fb76069adab4d5f09415b19561311c38</td></tr>
+<tr><td class=muted>12:36:19 PM</td><td><code>phase.final</code></td><td></td></tr>
+<tr><td class=muted>12:40:16 PM</td><td><code>watchdog.deadline</code></td><td>note=stopping the orchestrator to finalize</td></tr>
+<tr><td class=muted>12:40:17 PM</td><td><code>watchdog.finalize</code></td><td>reason=deadline, phase=final</td></tr>
+<tr><td class=muted>12:40:17 PM</td><td><code>run.finished</code></td><td>tasks_done=8, tasks=11, crs_applied=0</td></tr>
+</table>
+<h2>Honest gaps</h2><ul>
+<li>T09 replan_later offered only when the task has a dependant: task time budget used up</li>
+<li>T10 defer offered only for should or could tasks with no consumers: not attempted: depends on blocked T09</li>
+<li>T11 more_steps offered only below double the configured max_steps: not attempted: depends on blocked T10</li>
+<li>Assumption: recovery_ask is added to config DEFAULTS in part 1 but not read by any rule in this part, since its use belongs to later parts.</li>
+<li>Assumption: ladder.CAP is assumed to exist in proofline/ladder.py and is imported from there; if it does not, the implementation must confirm it before importing.</li>
+<li>Assumption: Task fields recovery_used, max_steps, dep_ids, produces, consumes, priority and blocked_reason are assumed to exist on task dicts as named in the problem statement.</li>
+<li>Assumption: Time-short uses the same stop_new_at() and max_minutes values as orchestrator.py; the 0.5 factor is taken literally from the statement.</li>
+<li>Assumption: A task with no priority set is treated as not &#x27;should&#x27; or &#x27;could&#x27;, so defer is not offered (most conservative reading).</li>
+<li>Assumption: dependants considers only tasks with status pending, as the statement says, and ignores blocked, done or running tasks.</li>
+<li>Assumption: Option order in allowed_options follows MENU exactly; no reordering by priority or cost is applied.</li>
+<li>Assumption: recovery &#x27;auto&#x27; and any value other than &#x27;off&#x27; are treated as enabled, so only the exact string &#x27;off&#x27; disables recovery.</li>
+<li>Assumption: Analysis question: Confirm ladder.CAP is the name of the cap blocked reason and where it is defined.</li>
+<li>Assumption: Analysis question: Confirm the task field names (recovery_used, max_steps, dep_ids, produces, consumes, priority) as stored in state.json.</li>
+<li>Assumption: Analysis question: Should part 1 read recovery_ask at all, or only later parts?</li>
+<li>finalized by the watchdog (deadline); unfinished work was discarded back to the last green checkpoint</li>
+</ul>
+<h2>Integrity</h2><p>Event chain: <b class=PASS>OK</b> (112 events) · head <code>2695ce43b0b238037a568d1c5e94fca5bf1a3fcd578cfd8da3e39da593d5be44</code><br>Config hash <code>429ba08c9b718d36b5b3011c087f25703463961dda41768a6c2f63809166e751</code> · endpoint allowlist: <code></code> · models: <code>cc/haiku</code><br>Supervisor restarts: 0 (automatic, not human)<br>Re-check everything offline: <code>sh factory-logs/verify.sh</code></p></main>

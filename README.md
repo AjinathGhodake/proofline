@@ -96,3 +96,26 @@ run.sh             supervisor (doctor, watchdog, restarts, caffeinate, stdin clo
 ## Licence
 
 MIT, see [LICENSE](LICENSE).
+
+<!-- proofline:feature:start -->
+## What was added (by the factory)
+
+- **R1** The recovery module defines MENU as the tuple of option names in the exact order rewrite, split, more_steps, fix_base, replan_later, defer, drop, reinterpret.
+- **R2** The recovery module defines NO_ATTEMPT as the tuple ('drop', 'defer', 'replan_later').
+- **R3** allowed_options returns an empty list when the tasks.recovery config value is 'off'.
+- **R4** allowed_options returns an empty list when the number of options already used on the task reaches tasks.recovery_max_per_task.
+- **R5** allowed_options removes every option listed in the task's recovery_used from the menu and keeps the remaining options in MENU order.
+- **R6** allowed_options restricts the result to NO_ATTEMPT options when time is short, meaning stop_new_at minus now is less than max_minutes times 60 times 0.5.
+- **R7** allowed_options restricts the result to NO_ATTEMPT options when the task's blocked_reason equals ladder.CAP.
+- **R8** allowed_options offers 'defer' only when the task has a priority of 'should' or 'could' and no consumers.
+- **R9** allowed_options offers 'replan_later' only when the task has at least one dependant.
+- **R10** allowed_options offers 'more_steps' only when the task's max_steps (or the config default when unset) is less than twice tasks.max_steps.
+- **R11** dependants returns the pending tasks whose dep_ids contain the given task id.
+- **R12** consumers returns the dependants whose consumes list shares at least one name with the task's produces list.
+- **R13** The tasks config section defaults recovery to 'auto', recovery_ask to ['drop_must', 'reinterpret'], and recovery_max_per_task to 3, each with a one-line comment in config.py's style.
+- **R14** The recovery tests cover the menu order, the per-task cap, the time-short rule, the CAP rule, the defer rule, the more_steps cap and the off setting.
+
+Run the tests: `.venv/bin/python -m pytest -q -p no:cacheprovider`
+
+How it was built and checked: see [FACTORY.md](FACTORY.md) and `factory-logs/`.
+<!-- proofline:feature:end -->

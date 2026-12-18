@@ -1,0 +1,11 @@
+{
+ "model": "cc/haiku",
+ "tag": "probe",
+ "messages": [
+  {
+   "role": "user",
+   "content": "Reply with exactly this JSON: {\"ok\": true}"
+  }
+ ],
+ "reply": "{\"ok\": true}"
+}

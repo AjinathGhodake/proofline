@@ -1,0 +1,1103 @@
+{
+  "title": "Proofline run report",
+  "team": "",
+  "verdict": "PARTIAL",
+  "started_at": 1797573495.7898483,
+  "finished_at": 1797577817.0450726,
+  "wall_time": "72m 01s",
+  "start_sha": "e91218b1076fb0225eaaadbb022fc14b00516338",
+  "final_sha": "bf451f75fb76069adab4d5f09415b19561311c38",
+  "final_tag": "proofline/cp-3",
+  "repo_branch": "bench-20261218-112815-1378723",
+  "tasks_done": 8,
+  "tasks_total": 11,
+  "not_attempted": 2,
+  "human_interventions": 0,
+  "supervisor_restarts": 0,
+  "toolchain": {
+    "lang": "python",
+    "framework": "pytest",
+    "install": "python -m venv .venv && .venv/bin/pip install -q -e . pytest",
+    "test": ".venv/bin/python -m pytest -q -p no:cacheprovider",
+    "test_one": ".venv/bin/python -m pytest -q -p no:cacheprovider {files}",
+    "lint": "",
+    "migrations": []
+  },
+  "test_mode": "tests",
+  "baseline": {
+    "passed": 715,
+    "failed": 4,
+    "errors": 0,
+    "skipped": 4,
+    "code": 1,
+    "parsed": true,
+    "duration": 549.8,
+    "cmd": ".venv/bin/python -m pytest -q -p no:cacheprovider",
+    "failing": [
+      "tests/test_e2e.py::test_full_run_with_change_request",
+      "tests/test_fallback.py::test_crashed_local_server_is_restarted",
+      "tests/test_ui.py::test_restart_stops_a_terminal_run_then_starts_fresh",
+      "tests/test_ui.py::test_stop_ends_only_this_configs_run_tree"
+    ],
+    "flaky": []
+  },
+  "final_tests": {
+    "passed": 724,
+    "failed": 4,
+    "errors": 0,
+    "skipped": 4,
+    "code": 1,
+    "parsed": true,
+    "duration": 434.9,
+    "cmd": ".venv/bin/python -m pytest -q -p no:cacheprovider",
+    "failing": [
+      "tests/test_e2e.py::test_full_run_with_change_request",
+      "tests/test_fallback.py::test_crashed_local_server_is_restarted",
+      "tests/test_ui.py::test_restart_stops_a_terminal_run_then_starts_fresh",
+      "tests/test_ui.py::test_stop_ends_only_this_configs_run_tree"
+    ]
+  },
+  "regressions": [],
+  "requirements": [
+    {
+      "id": "R1",
+      "text": "The recovery module defines MENU as the tuple of option names in the exact order rewrite, split, more_steps, fix_base, replan_later, defer, drop, reinterpret.",
+      "acceptance": [
+        "WHEN the recovery module is imported THEN MENU equals ('rewrite', 'split', 'more_steps', 'fix_base', 'replan_later', 'defer', 'drop', 'reinterpret')"
+      ],
+      "priority": "must",
+      "why": "Every later part and the decision call depend on the exact menu names and order."
+    },
+    {
+      "id": "R2",
+      "text": "The recovery module defines NO_ATTEMPT as the tuple ('drop', 'defer', 'replan_later').",
+      "acceptance": [
+        "WHEN the recovery module is imported THEN NO_ATTEMPT equals ('drop', 'defer', 'replan_later')"
+      ],
+      "priority": "must",
+      "why": "The time-short and cap rules restrict options to this set."
+    },
+    {
+      "id": "R3",
+      "text": "allowed_options returns an empty list when the tasks.recovery config value is 'off'.",
+      "acceptance": [
+        "WHEN cfg.tasks.recovery is 'off' THEN allowed_options returns []"
+      ],
+      "priority": "must",
+      "why": "Recovery 'off' must bring back today's behaviour exactly."
+    },
+    {
+      "id": "R4",
+      "text": "allowed_options returns an empty list when the number of options already used on the task reaches tasks.recovery_max_per_task.",
+      "acceptance": [
+        "WHEN the task has 3 entries in recovery_used and recovery_max_per_task is 3 THEN allowed_options returns []"
+      ],
+      "priority": "must",
+      "why": "Caps the number of recovery decisions per task so retries cannot loop forever."
+    },
+    {
+      "id": "R5",
+      "text": "allowed_options removes every option listed in the task's recovery_used from the menu and keeps the remaining options in MENU order.",
+      "acceptance": [
+        "WHEN the task's recovery_used is ['rewrite'] and the other rules allow all options THEN the result contains no 'rewrite' and its order matches MENU order"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) Prevents repeating an option already tried and keeps a predictable ordering for the decision call."
+    },
+    {
+      "id": "R6",
+      "text": "allowed_options restricts the result to NO_ATTEMPT options when time is short, meaning stop_new_at minus now is less than max_minutes times 60 times 0.5.",
+      "acceptance": [
+        "WHEN now is within max_minutes * 30 seconds of stop_new_at() THEN the result is a subset of NO_ATTEMPT",
+        "WHEN now is further than max_minutes * 30 seconds before stop_new_at() THEN time shortness does not restrict the result"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) Near the deadline only options that finish without a new attempt are safe."
+    },
+    {
+      "id": "R7",
+      "text": "allowed_options restricts the result to NO_ATTEMPT options when the task's blocked_reason equals ladder.CAP.",
+      "acceptance": [
+        "WHEN the task's blocked_reason equals ladder.CAP THEN the result is a subset of NO_ATTEMPT"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) A task blocked by the Claude-call cap cannot afford a new attempt."
+    },
+    {
+      "id": "R8",
+      "text": "allowed_options offers 'defer' only when the task has a priority of 'should' or 'could' and no consumers.",
+      "acceptance": [
+        "WHEN the task priority is 'must' THEN 'defer' is not in the result",
+        "WHEN the task has at least one consumer THEN 'defer' is not in the result",
+        "WHEN the task priority is 'should' or 'could' and it has no consumers THEN 'defer' is allowed if it is otherwise permitted"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) Deferring a must task or one that others consume would silently break the plan."
+    },
+    {
+      "id": "R9",
+      "text": "allowed_options offers 'replan_later' only when the task has at least one dependant.",
+      "acceptance": [
+        "WHEN the task has no dependants THEN 'replan_later' is not in the result",
+        "WHEN the task has at least one dependant THEN 'replan_later' is allowed if it is otherwise permitted"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) Replanning later only makes sense when pending tasks depend on the blocked one."
+    },
+    {
+      "id": "R10",
+      "text": "allowed_options offers 'more_steps' only when the task's max_steps (or the config default when unset) is less than twice tasks.max_steps.",
+      "acceptance": [
+        "WHEN int(max_steps or cfg) is at least 2 times cfg THEN 'more_steps' is not in the result",
+        "WHEN int(max_steps or cfg) is less than 2 times cfg THEN 'more_steps' is allowed if it is otherwise permitted"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) Caps the per-task step budget at double the configured value."
+    },
+    {
+      "id": "R11",
+      "text": "dependants returns the pending tasks whose dep_ids contain the given task id.",
+      "acceptance": [
+        "WHEN a pending task lists tid in dep_ids THEN dependants includes that task",
+        "WHEN a task that is not pending lists tid in dep_ids THEN dependants excludes that task"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) allowed_options needs to know which pending tasks rely on the blocked one."
+    },
+    {
+      "id": "R12",
+      "text": "consumers returns the dependants whose consumes list shares at least one name with the task's produces list.",
+      "acceptance": [
+        "WHEN a dependant's consumes shares a name with t['produces'] THEN consumers includes that dependant",
+        "WHEN no dependant's consumes shares a name with t['produces'] THEN consumers is empty"
+      ],
+      "priority": "should",
+      "why": "(was must; over the must budget) Consumers block the defer option because another task needs the produced names."
+    },
+    {
+      "id": "R13",
+      "text": "The tasks config section defaults recovery to 'auto', recovery_ask to ['drop_must', 'reinterpret'], and recovery_max_per_task to 3, each with a one-line comment in config.py's style.",
+      "acceptance": [
+        "WHEN the default configuration is loaded THEN tasks.recovery equals 'auto', tasks.recovery_ask equals ['drop_must', 'reinterpret'] and tasks.recovery_max_per_task equals 3"
+      ],
+      "priority": "must",
+      "why": "The rules read these keys, and their defaults define the feature's standard behaviour."
+    },
+    {
+      "id": "R14",
+      "text": "The recovery tests cover the menu order, the per-task cap, the time-short rule, the CAP rule, the defer rule, the more_steps cap and the off setting.",
+      "acceptance": [
+        "WHEN tests/test_recovery.py is run with the venv pytest THEN the seven named tests test_menu_order_and_used_removed, test_cap_of_decisions_per_task, test_time_short_allows_only_no_attempt_options, test_cap_blocked_only_no_attempt, test_defer_needs_should_or_could_and_no_consumer, test_more_steps_capped_at_double and test_recovery_off_allows_nothing exist and pass"
+      ],
+      "priority": "should",
+      "why": "The task plan names these tests as the verification of the rules."
+    }
+  ],
+  "req_version": 1,
+  "requirement_history": [
+    {
+      "version": 1,
+      "at": 1797574528.0423813,
+      "requirements": [
+        {
+          "id": "R1",
+          "text": "The recovery module defines MENU as the tuple of option names in the exact order rewrite, split, more_steps, fix_base, replan_later, defer, drop, reinterpret.",
+          "acceptance": [
+            "WHEN the recovery module is imported THEN MENU equals ('rewrite', 'split', 'more_steps', 'fix_base', 'replan_later', 'defer', 'drop', 'reinterpret')"
+          ],
+          "priority": "must",
+          "why": "Every later part and the decision call depend on the exact menu names and order."
+        },
+        {
+          "id": "R2",
+          "text": "The recovery module defines NO_ATTEMPT as the tuple ('drop', 'defer', 'replan_later').",
+          "acceptance": [
+            "WHEN the recovery module is imported THEN NO_ATTEMPT equals ('drop', 'defer', 'replan_later')"
+          ],
+          "priority": "must",
+          "why": "The time-short and cap rules restrict options to this set."
+        },
+        {
+          "id": "R3",
+          "text": "allowed_options returns an empty list when the tasks.recovery config value is 'off'.",
+          "acceptance": [
+            "WHEN cfg.tasks.recovery is 'off' THEN allowed_options returns []"
+          ],
+          "priority": "must",
+          "why": "Recovery 'off' must bring back today's behaviour exactly."
+        },
+        {
+          "id": "R4",
+          "text": "allowed_options returns an empty list when the number of options already used on the task reaches tasks.recovery_max_per_task.",
+          "acceptance": [
+            "WHEN the task has 3 entries in recovery_used and recovery_max_per_task is 3 THEN allowed_options returns []"
+          ],
+          "priority": "must",
+          "why": "Caps the number of recovery decisions per task so retries cannot loop forever."
+        },
+        {
+          "id": "R5",
+          "text": "allowed_options removes every option listed in the task's recovery_used from the menu and keeps the remaining options in MENU order.",
+          "acceptance": [
+            "WHEN the task's recovery_used is ['rewrite'] and the other rules allow all options THEN the result contains no 'rewrite' and its order matches MENU order"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) Prevents repeating an option already tried and keeps a predictable ordering for the decision call."
+        },
+        {
+          "id": "R6",
+          "text": "allowed_options restricts the result to NO_ATTEMPT options when time is short, meaning stop_new_at minus now is less than max_minutes times 60 times 0.5.",
+          "acceptance": [
+            "WHEN now is within max_minutes * 30 seconds of stop_new_at() THEN the result is a subset of NO_ATTEMPT",
+            "WHEN now is further than max_minutes * 30 seconds before stop_new_at() THEN time shortness does not restrict the result"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) Near the deadline only options that finish without a new attempt are safe."
+        },
+        {
+          "id": "R7",
+          "text": "allowed_options restricts the result to NO_ATTEMPT options when the task's blocked_reason equals ladder.CAP.",
+          "acceptance": [
+            "WHEN the task's blocked_reason equals ladder.CAP THEN the result is a subset of NO_ATTEMPT"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) A task blocked by the Claude-call cap cannot afford a new attempt."
+        },
+        {
+          "id": "R8",
+          "text": "allowed_options offers 'defer' only when the task has a priority of 'should' or 'could' and no consumers.",
+          "acceptance": [
+            "WHEN the task priority is 'must' THEN 'defer' is not in the result",
+            "WHEN the task has at least one consumer THEN 'defer' is not in the result",
+            "WHEN the task priority is 'should' or 'could' and it has no consumers THEN 'defer' is allowed if it is otherwise permitted"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) Deferring a must task or one that others consume would silently break the plan."
+        },
+        {
+          "id": "R9",
+          "text": "allowed_options offers 'replan_later' only when the task has at least one dependant.",
+          "acceptance": [
+            "WHEN the task has no dependants THEN 'replan_later' is not in the result",
+            "WHEN the task has at least one dependant THEN 'replan_later' is allowed if it is otherwise permitted"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) Replanning later only makes sense when pending tasks depend on the blocked one."
+        },
+        {
+          "id": "R10",
+          "text": "allowed_options offers 'more_steps' only when the task's max_steps (or the config default when unset) is less than twice tasks.max_steps.",
+          "acceptance": [
+            "WHEN int(max_steps or cfg) is at least 2 times cfg THEN 'more_steps' is not in the result",
+            "WHEN int(max_steps or cfg) is less than 2 times cfg THEN 'more_steps' is allowed if it is otherwise permitted"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) Caps the per-task step budget at double the configured value."
+        },
+        {
+          "id": "R11",
+          "text": "dependants returns the pending tasks whose dep_ids contain the given task id.",
+          "acceptance": [
+            "WHEN a pending task lists tid in dep_ids THEN dependants includes that task",
+            "WHEN a task that is not pending lists tid in dep_ids THEN dependants excludes that task"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) allowed_options needs to know which pending tasks rely on the blocked one."
+        },
+        {
+          "id": "R12",
+          "text": "consumers returns the dependants whose consumes list shares at least one name with the task's produces list.",
+          "acceptance": [
+            "WHEN a dependant's consumes shares a name with t['produces'] THEN consumers includes that dependant",
+            "WHEN no dependant's consumes shares a name with t['produces'] THEN consumers is empty"
+          ],
+          "priority": "should",
+          "why": "(was must; over the must budget) Consumers block the defer option because another task needs the produced names."
+        },
+        {
+          "id": "R13",
+          "text": "The tasks config section defaults recovery to 'auto', recovery_ask to ['drop_must', 'reinterpret'], and recovery_max_per_task to 3, each with a one-line comment in config.py's style.",
+          "acceptance": [
+            "WHEN the default configuration is loaded THEN tasks.recovery equals 'auto', tasks.recovery_ask equals ['drop_must', 'reinterpret'] and tasks.recovery_max_per_task equals 3"
+          ],
+          "priority": "must",
+          "why": "The rules read these keys, and their defaults define the feature's standard behaviour."
+        },
+        {
+          "id": "R14",
+          "text": "The recovery tests cover the menu order, the per-task cap, the time-short rule, the CAP rule, the defer rule, the more_steps cap and the off setting.",
+          "acceptance": [
+            "WHEN tests/test_recovery.py is run with the venv pytest THEN the seven named tests test_menu_order_and_used_removed, test_cap_of_decisions_per_task, test_time_short_allows_only_no_attempt_options, test_cap_blocked_only_no_attempt, test_defer_needs_should_or_could_and_no_consumer, test_more_steps_capped_at_double and test_recovery_off_allows_nothing exist and pass"
+          ],
+          "priority": "should",
+          "why": "The task plan names these tests as the verification of the rules."
+        }
+      ]
+    }
+  ],
+  "assumptions": [
+    "recovery_ask is added to config DEFAULTS in part 1 but not read by any rule in this part, since its use belongs to later parts.",
+    "ladder.CAP is assumed to exist in proofline/ladder.py and is imported from there; if it does not, the implementation must confirm it before importing.",
+    "Task fields recovery_used, max_steps, dep_ids, produces, consumes, priority and blocked_reason are assumed to exist on task dicts as named in the problem statement.",
+    "Time-short uses the same stop_new_at() and max_minutes values as orchestrator.py; the 0.5 factor is taken literally from the statement.",
+    "A task with no priority set is treated as not 'should' or 'could', so defer is not offered (most conservative reading).",
+    "dependants considers only tasks with status pending, as the statement says, and ignores blocked, done or running tasks.",
+    "Option order in allowed_options follows MENU exactly; no reordering by priority or cost is applied.",
+    "recovery 'auto' and any value other than 'off' are treated as enabled, so only the exact string 'off' disables recovery.",
+    "Analysis question: Confirm ladder.CAP is the name of the cap blocked reason and where it is defined.",
+    "Analysis question: Confirm the task field names (recovery_used, max_steps, dep_ids, produces, consumes, priority) as stored in state.json.",
+    "Analysis question: Should part 1 read recovery_ask at all, or only later parts?"
+  ],
+  "priorities": {
+    "must": {
+      "total": 5,
+      "passed": 5
+    },
+    "should": {
+      "total": 9,
+      "passed": 5
+    },
+    "could": {
+      "total": 0,
+      "passed": 0
+    },
+    "confirmed": false
+  },
+  "tasks": [
+    {
+      "id": "T01",
+      "title": "Add recovery keys to config DEFAULTS",
+      "req_ids": [
+        "R13"
+      ],
+      "status": "passed",
+      "attempts": 0,
+      "commit": "831b6346d1d4273810913d92c087969d6e999939",
+      "tests_added": [
+        "tests/test_units_t01.py"
+      ],
+      "test_result": "1 passed, 0 failed, 0 errors",
+      "notes": [
+        "ladder: oneshot"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797574597.4508607,
+      "finished_at": 1797574609.6966233,
+      "updated_run_tests": [],
+      "done_summary": null,
+      "steps": 0,
+      "models": []
+    },
+    {
+      "id": "T02",
+      "title": "Create recovery module with MENU and NO_ATTEMPT",
+      "req_ids": [
+        "R1",
+        "R2"
+      ],
+      "status": "passed",
+      "attempts": 0,
+      "commit": "d9c8e39f61777ac424892db6fd3aad64b43a6d48",
+      "tests_added": [
+        "tests/test_recovery.py"
+      ],
+      "test_result": "1 passed, 0 failed, 0 errors",
+      "notes": [
+        "ladder: oneshot"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797574609.7317727,
+      "finished_at": 1797574617.407324,
+      "updated_run_tests": [],
+      "done_summary": null,
+      "steps": 0,
+      "models": []
+    },
+    {
+      "id": "T03",
+      "title": "allowed_options skeleton: off setting and per-task cap",
+      "req_ids": [
+        "R3",
+        "R4"
+      ],
+      "status": "passed",
+      "attempts": 0,
+      "commit": "9e32a41a37edd23ee91588b83d0bf3b2d0dacb31",
+      "tests_added": [
+        "tests/test_recovery_t03.py"
+      ],
+      "test_result": "719 passed, 4 failed, 0 errors",
+      "notes": [
+        "ladder: oneshot"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797574617.4410732,
+      "finished_at": 1797575064.3225596,
+      "updated_run_tests": [],
+      "done_summary": null,
+      "steps": 0,
+      "models": []
+    },
+    {
+      "id": "T04",
+      "title": "allowed_options removes options already used on the task",
+      "req_ids": [
+        "R5"
+      ],
+      "status": "passed",
+      "attempts": 0,
+      "commit": "8f7f873847c7e670d99e03d81f6af10135e8b976",
+      "tests_added": [
+        "tests/test_recovery_t04.py"
+      ],
+      "test_result": "1 passed, 0 failed, 0 errors",
+      "notes": [
+        "ladder: oneshot"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797575064.3837254,
+      "finished_at": 1797575087.754466,
+      "updated_run_tests": [],
+      "done_summary": null,
+      "steps": 0,
+      "models": []
+    },
+    {
+      "id": "T05",
+      "title": "Time-short rule restricts allowed options to NO_ATTEMPT",
+      "req_ids": [
+        "R6"
+      ],
+      "status": "passed",
+      "attempts": 1,
+      "commit": "7b4d27699bd617a2fe258d2177e6d7aaf29c19cf",
+      "tests_added": [
+        "tests/test_recovery_t05.py"
+      ],
+      "test_result": "1 passed, 0 failed, 0 errors",
+      "notes": [
+        "agent: 7 steps"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797575087.7868373,
+      "finished_at": 1797575159.917298,
+      "updated_run_tests": [],
+      "done_summary": "Acceptance test tests/test_recovery_t05.py now passes. proofline/recovery.py already had allowed_options with the time-short rule (stop_at - now < max_minutes*60*0.5 restricts results to NO_ATTEMPT), so no code change was needed. I corrected my own test's expected value for the short case from list(NO_ATTEMPT) to [o for o in MENU if o in NO_ATTEMPT], because the spec requires the result in MENU order and NO_ATTEMPT's tuple order differs. The test covers both the short case (200s before stop_at, ",
+      "steps": 7,
+      "models": [
+        "cc/haiku"
+      ]
+    },
+    {
+      "id": "T06",
+      "title": "Blocked CAP reason restricts options to NO_ATTEMPT",
+      "req_ids": [
+        "R7"
+      ],
+      "status": "passed",
+      "attempts": 0,
+      "commit": "d3bcdf330b182eb0b3e9d7c546cd3e590f1dd307",
+      "tests_added": [
+        "tests/test_recovery_t06.py"
+      ],
+      "test_result": "722 passed, 4 failed, 0 errors",
+      "notes": [
+        "ladder: repair"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797575159.966811,
+      "finished_at": 1797576059.3428495,
+      "updated_run_tests": [],
+      "done_summary": null,
+      "steps": 0,
+      "models": []
+    },
+    {
+      "id": "T07",
+      "title": "dependants returns pending tasks that depend on a task id",
+      "req_ids": [
+        "R11"
+      ],
+      "status": "passed",
+      "attempts": 1,
+      "commit": "e2e3f528cfa510f01cdbc6d061d6413b53a97a3a",
+      "tests_added": [
+        "tests/test_recovery_t07.py"
+      ],
+      "test_result": "1 passed, 0 failed, 0 errors",
+      "notes": [
+        "agent: 7 steps"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797576059.4105527,
+      "finished_at": 1797576136.9903176,
+      "updated_run_tests": [],
+      "done_summary": "Added dependants(tasks, tid) behaviour in proofline/recovery.py: it now returns only tasks whose status is 'pending' and whose dep_ids contain tid. Added tests/test_recovery_t07.py with test_dependants_pending_only; it passes. Note: the change also needs to match test_dependency_hold expectations only for release_dependants (unchanged), so no other test was altered.",
+      "steps": 7,
+      "models": [
+        "cc/haiku"
+      ]
+    },
+    {
+      "id": "T08",
+      "title": "consumers returns dependants that consume the task's produces",
+      "req_ids": [
+        "R12"
+      ],
+      "status": "passed",
+      "attempts": 1,
+      "commit": "bf451f75fb76069adab4d5f09415b19561311c38",
+      "tests_added": [
+        "tests/test_recovery_t08.py"
+      ],
+      "test_result": "1 passed, 0 failed, 0 errors",
+      "notes": [
+        "agent: 10 steps"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797576137.0360942,
+      "finished_at": 1797576238.4442086,
+      "updated_run_tests": [],
+      "done_summary": "Changed consumers in proofline/recovery.py to return the dependants(tasks, t['id']) entries whose consumes list shares a name with t['produces'] (both default to empty when missing). It now reuses dependants() rather than filtering all tasks, so a task that is not pending or does not list t as a dependency is excluded. tests/test_recovery_t08.py covers a shared name, a no-shared-name case, and a non-dependant consumer. It failed on the assertion (['T2', 'T5'] vs ['T2']) before the fix and passes",
+      "steps": 10,
+      "models": [
+        "cc/haiku"
+      ]
+    },
+    {
+      "id": "T09",
+      "title": "replan_later offered only when the task has a dependant",
+      "req_ids": [
+        "R9"
+      ],
+      "status": "blocked",
+      "attempts": 1,
+      "commit": null,
+      "tests_added": [],
+      "test_result": null,
+      "notes": [
+        "task time budget used up"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": 1797576238.490831,
+      "finished_at": 1797577144.336144,
+      "updated_run_tests": null,
+      "done_summary": null,
+      "steps": 2,
+      "models": [
+        "cc/haiku"
+      ]
+    },
+    {
+      "id": "T10",
+      "title": "defer offered only for should or could tasks with no consumers",
+      "req_ids": [
+        "R8"
+      ],
+      "status": "blocked",
+      "attempts": 0,
+      "commit": null,
+      "tests_added": [],
+      "test_result": null,
+      "notes": [
+        "not attempted: depends on blocked T09"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": null,
+      "finished_at": null,
+      "updated_run_tests": null,
+      "done_summary": null,
+      "steps": 0,
+      "models": []
+    },
+    {
+      "id": "T11",
+      "title": "more_steps offered only below double the configured max_steps",
+      "req_ids": [
+        "R10"
+      ],
+      "status": "blocked",
+      "attempts": 0,
+      "commit": null,
+      "tests_added": [],
+      "test_result": null,
+      "notes": [
+        "not attempted: depends on blocked T10"
+      ],
+      "cr_version": null,
+      "kind": "build",
+      "started_at": null,
+      "finished_at": null,
+      "updated_run_tests": null,
+      "done_summary": null,
+      "steps": 0,
+      "models": []
+    }
+  ],
+  "crs": [],
+  "usage": {
+    "calls": 56,
+    "ok": 56,
+    "failed": 0,
+    "cached": 0,
+    "prompt_tokens": 640629,
+    "completion_tokens": 85190,
+    "by_model": {
+      "cc/haiku": {
+        "ok": 56,
+        "failed": 0,
+        "tokens": 725819,
+        "avg_latency_s": 8.5
+      }
+    }
+  },
+  "failures": [],
+  "timeline": [
+    {
+      "ts": 1797573495.799,
+      "kind": "run.start",
+      "data": {
+        "start_sha": "e91218b1076fb0225eaaadbb022fc14b00516338",
+        "branch": "bench-20261218-112815-1378723",
+        "hard_stop": "12:43:15 PM",
+        "config_hash": "429ba08c9b718d36b5b3011c087f25703463961dda41768a6c2f63809166e751",
+        "pid": 1378792,
+        "stdin_is_tty": false,
+        "repo_dirty_at_start": false,
+        "brief_chars": 3624
+      }
+    },
+    {
+      "ts": 1797573497.925,
+      "kind": "run.probe",
+      "data": {
+        "model": "cc/haiku",
+        "json_ok": true,
+        "latency_s": 2.1
+      }
+    },
+    {
+      "ts": 1797573497.932,
+      "kind": "phase.baseline",
+      "data": {}
+    },
+    {
+      "ts": 1797574492.724,
+      "kind": "phase.analysis",
+      "data": {}
+    },
+    {
+      "ts": 1797574509.993,
+      "kind": "phase.spec",
+      "data": {}
+    },
+    {
+      "ts": 1797574528.053,
+      "kind": "phase.plan",
+      "data": {}
+    },
+    {
+      "ts": 1797574597.444,
+      "kind": "phase.tasks",
+      "data": {
+        "pending": 11
+      }
+    },
+    {
+      "ts": 1797574597.456,
+      "kind": "task.start",
+      "data": {
+        "task": "T01",
+        "title": "Add recovery keys to config DEFAULTS"
+      }
+    },
+    {
+      "ts": 1797574609.666,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T01",
+        "model": "cc/haiku",
+        "ok": true,
+        "reason": ""
+      }
+    },
+    {
+      "ts": 1797574609.703,
+      "kind": "task.passed",
+      "data": {
+        "task": "T01",
+        "note": "ladder: oneshot",
+        "commit": "831b6346d1d4273810913d92c087969d6e999939",
+        "seconds": 12.2
+      }
+    },
+    {
+      "ts": 1797574609.737,
+      "kind": "task.start",
+      "data": {
+        "task": "T02",
+        "title": "Create recovery module with MENU and NO_ATTEMPT"
+      }
+    },
+    {
+      "ts": 1797574617.388,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T02",
+        "model": "cc/haiku",
+        "ok": true,
+        "reason": ""
+      }
+    },
+    {
+      "ts": 1797574617.413,
+      "kind": "task.passed",
+      "data": {
+        "task": "T02",
+        "note": "ladder: oneshot",
+        "commit": "d9c8e39f61777ac424892db6fd3aad64b43a6d48",
+        "seconds": 7.7
+      }
+    },
+    {
+      "ts": 1797574617.446,
+      "kind": "task.start",
+      "data": {
+        "task": "T03",
+        "title": "allowed_options skeleton: off setting and per-task cap"
+      }
+    },
+    {
+      "ts": 1797575064.302,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T03",
+        "model": "cc/haiku",
+        "ok": true,
+        "reason": ""
+      }
+    },
+    {
+      "ts": 1797575064.328,
+      "kind": "task.passed",
+      "data": {
+        "task": "T03",
+        "note": "ladder: oneshot",
+        "commit": "9e32a41a37edd23ee91588b83d0bf3b2d0dacb31",
+        "seconds": 446.9
+      }
+    },
+    {
+      "ts": 1797575064.351,
+      "kind": "checkpoint.green",
+      "data": {
+        "tag": "proofline/cp-1",
+        "sha": "9e32a41a37edd23ee91588b83d0bf3b2d0dacb31"
+      }
+    },
+    {
+      "ts": 1797575064.389,
+      "kind": "task.start",
+      "data": {
+        "task": "T04",
+        "title": "allowed_options removes options already used on the task"
+      }
+    },
+    {
+      "ts": 1797575087.724,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T04",
+        "model": "cc/haiku",
+        "ok": true,
+        "reason": ""
+      }
+    },
+    {
+      "ts": 1797575087.758,
+      "kind": "task.passed",
+      "data": {
+        "task": "T04",
+        "note": "ladder: oneshot",
+        "commit": "8f7f873847c7e670d99e03d81f6af10135e8b976",
+        "seconds": 23.4
+      }
+    },
+    {
+      "ts": 1797575087.793,
+      "kind": "task.start",
+      "data": {
+        "task": "T05",
+        "title": "Time-short rule restricts allowed options to NO_ATTEMPT"
+      }
+    },
+    {
+      "ts": 1797575097.388,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T05",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "test passes before the change"
+      }
+    },
+    {
+      "ts": 1797575111.269,
+      "kind": "task.repair",
+      "data": {
+        "task": "T05",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "no acceptance test"
+      }
+    },
+    {
+      "ts": 1797575159.922,
+      "kind": "task.passed",
+      "data": {
+        "task": "T05",
+        "note": "agent: 7 steps",
+        "commit": "7b4d27699bd617a2fe258d2177e6d7aaf29c19cf",
+        "seconds": 72.1
+      }
+    },
+    {
+      "ts": 1797575159.972,
+      "kind": "task.start",
+      "data": {
+        "task": "T06",
+        "title": "Blocked CAP reason restricts options to NO_ATTEMPT"
+      }
+    },
+    {
+      "ts": 1797575606.105,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T06",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "regression"
+      }
+    },
+    {
+      "ts": 1797576059.305,
+      "kind": "task.repair",
+      "data": {
+        "task": "T06",
+        "model": "cc/haiku",
+        "ok": true,
+        "reason": ""
+      }
+    },
+    {
+      "ts": 1797576059.35,
+      "kind": "task.passed",
+      "data": {
+        "task": "T06",
+        "note": "ladder: repair",
+        "commit": "d3bcdf330b182eb0b3e9d7c546cd3e590f1dd307",
+        "seconds": 899.4
+      }
+    },
+    {
+      "ts": 1797576059.374,
+      "kind": "checkpoint.green",
+      "data": {
+        "tag": "proofline/cp-2",
+        "sha": "d3bcdf330b182eb0b3e9d7c546cd3e590f1dd307"
+      }
+    },
+    {
+      "ts": 1797576059.42,
+      "kind": "task.start",
+      "data": {
+        "task": "T07",
+        "title": "dependants returns pending tasks that depend on a task id"
+      }
+    },
+    {
+      "ts": 1797576092.643,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T07",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "review"
+      }
+    },
+    {
+      "ts": 1797576102.425,
+      "kind": "task.repair",
+      "data": {
+        "task": "T07",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "edits did not apply"
+      }
+    },
+    {
+      "ts": 1797576136.997,
+      "kind": "task.passed",
+      "data": {
+        "task": "T07",
+        "note": "agent: 7 steps",
+        "commit": "e2e3f528cfa510f01cdbc6d061d6413b53a97a3a",
+        "seconds": 77.6
+      }
+    },
+    {
+      "ts": 1797576137.041,
+      "kind": "task.start",
+      "data": {
+        "task": "T08",
+        "title": "consumers returns dependants that consume the task's produces"
+      }
+    },
+    {
+      "ts": 1797576149.029,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T08",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "test passes before the change"
+      }
+    },
+    {
+      "ts": 1797576164.025,
+      "kind": "task.repair",
+      "data": {
+        "task": "T08",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "no acceptance test"
+      }
+    },
+    {
+      "ts": 1797576238.451,
+      "kind": "task.passed",
+      "data": {
+        "task": "T08",
+        "note": "agent: 10 steps",
+        "commit": "bf451f75fb76069adab4d5f09415b19561311c38",
+        "seconds": 101.4
+      }
+    },
+    {
+      "ts": 1797576238.496,
+      "kind": "task.start",
+      "data": {
+        "task": "T09",
+        "title": "replan_later offered only when the task has a dependant"
+      }
+    },
+    {
+      "ts": 1797576686.019,
+      "kind": "task.oneshot",
+      "data": {
+        "task": "T09",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "regression"
+      }
+    },
+    {
+      "ts": 1797577133.96,
+      "kind": "task.repair",
+      "data": {
+        "task": "T09",
+        "model": "cc/haiku",
+        "ok": false,
+        "reason": "regression"
+      }
+    },
+    {
+      "ts": 1797577144.34,
+      "kind": "task.blocked",
+      "data": {
+        "task": "T09",
+        "note": "task time budget used up",
+        "commit": "",
+        "seconds": 905.8
+      }
+    },
+    {
+      "ts": 1797577144.351,
+      "kind": "task.held",
+      "data": {
+        "task": "T10"
+      }
+    },
+    {
+      "ts": 1797577144.354,
+      "kind": "task.held",
+      "data": {
+        "task": "T11"
+      }
+    },
+    {
+      "ts": 1797577579.293,
+      "kind": "checkpoint.green",
+      "data": {
+        "tag": "proofline/cp-3",
+        "sha": "bf451f75fb76069adab4d5f09415b19561311c38"
+      }
+    },
+    {
+      "ts": 1797577579.336,
+      "kind": "phase.final",
+      "data": {}
+    },
+    {
+      "ts": 1797577816.331,
+      "kind": "watchdog.deadline",
+      "data": {
+        "note": "stopping the orchestrator to finalize"
+      }
+    },
+    {
+      "ts": 1797577817.022,
+      "kind": "watchdog.finalize",
+      "data": {
+        "reason": "deadline",
+        "phase": "final"
+      }
+    },
+    {
+      "ts": 1797577817.048,
+      "kind": "run.finished",
+      "data": {
+        "tasks_done": 8,
+        "tasks": 11,
+        "crs_applied": 0
+      }
+    }
+  ],
+  "integrity": {
+    "chain_ok": true,
+    "events": 112,
+    "chain_head": "2695ce43b0b238037a568d1c5e94fca5bf1a3fcd578cfd8da3e39da593d5be44",
+    "config_hash": "429ba08c9b718d36b5b3011c087f25703463961dda41768a6c2f63809166e751",
+    "endpoint_allowlist": [],
+    "models": [
+      "cc/haiku"
+    ]
+  },
+  "limitations": [
+    "finalized by the watchdog (deadline); unfinished work was discarded back to the last green checkpoint"
+  ],
+  "browser": null,
+  "questions": [],
+  "answers": [],
+  "messages": []
+}
