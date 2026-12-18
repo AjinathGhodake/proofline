@@ -660,3 +660,150 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the focused tests, then the full suite.
 - [ ] **Step 5: Commit** with the message `Router: a reported problem becomes a repair task that reproduces it first`.
+
+---
+
+## Part 4: patterns from Claude Code's own workflows (2026-12-18)
+
+**Spec:** `docs/superpowers/specs/2026-12-18-reference-patterns-design.md`. These tasks run after Task 23, in this order, under the same Global Constraints.
+
+**Part 4 review focus:**
+1. **A repo with no tests at all** (a new project). `doctor` must not refuse it: zero collected tests only fails READY when `exec.test` is set or detected **and** the collect command itself ran. Test: `test_doctor_no_test_command_is_not_broken` (Task 24).
+2. **A validator that drops every objection for a real bug.** A dropped problem is still recorded, so a person can see it. Test: `test_dropped_objection_recorded` (Task 26).
+
+### Task 24: No planning while the suite cannot run
+
+**Files:**
+- Modify: `proofline/toolchain.py` (`collect_cmd`), `proofline/cli.py` (`cmd_doctor`), `proofline/orchestrator.py` (`phase_baseline`)
+- Test: `tests/test_toolchain.py`, `tests/test_cli.py`
+
+**Interfaces:**
+- **Produces:** `toolchain.collect_cmd(tc: dict) -> str`. It returns:
+  - pytest: `<tc["test"]> --collect-only -q`;
+  - vitest: the test command with `list` added;
+  - jest: the test command with `--listTests`;
+  - otherwise `""`.
+- **`cmd_doctor`:** with a non-empty `collect_cmd`, it runs the command after install. When that collects 0 tests, it prints `[FAIL] tests collected: 0` plus up to 3 telling lines. When the output has `No module named` and the toolchain is python, it adds the hint `install the dev dependencies (e.g. uv sync --extra dev)`. READY is refused.
+- **`phase_baseline`:** when `suite_broken` fires, it calls `recovery.on_phase_error(ctx, "baseline", "suite_broken", hints)` before setting phase `analysis`. With `tasks.recovery == "off"` it raises `SystemExit(2)` with the hints, so no task is planned.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_collect_cmd_per_framework`
+  - `test_doctor_fails_on_zero_collected_with_hint`: uses today's output, "No module named pytest".
+  - `test_doctor_no_test_command_is_not_broken`
+  - `test_suite_broken_stops_before_plan_when_recovery_off`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Doctor and baseline: a suite that collects no tests stops the run before planning`.
+
+### Task 25: Explore before analysing
+
+**Files:**
+- Modify: `proofline/analysis.py` (`analyse` takes `scouts: str`), `proofline/orchestrator.py` (`phase_analysis` runs the scouts), `proofline/prompts/analysis.md` (a `{scouts}` section)
+- Test: `tests/test_analysis.py`
+
+**Interfaces:**
+- **Consumes:** `subagent.run_scout(ctx, t, tb, question, tag, deadline)`. Use a synthetic task `{"id": "A0", "title": "analysis"}` and a read-only `Toolbox` on the start commit.
+- **Produces:** `analysis.SCOUT_QUESTIONS`, a tuple of 3 strings:
+  1. "Which existing features are most like this brief: <brief first 300 chars>? How are they built? List the files to read."
+  2. "For the entities this brief names, what are their keys and key types, and the sizes and ranges in the seed data? Give a count where a read-only query is allowed. List the files."
+  3. "How do the existing tests reach the database or app, and what do their fixtures contain? List the files."
+- **`analyse(ctx, brief, overview, scouts="")`** gets the scout answers, plus the first 2,000 characters of each named file not already in the overview.
+- A scout failure records `phase.degraded` (Task 28 adds the event; until then use `ctx.ev.emit("phase.degraded", ...)` directly), and the analysis continues.
+
+- [ ] **Step 1: Write the failing tests** (scripted `run_scout`):
+  - `test_analysis_prompt_contains_scout_answers_and_named_files`
+  - `test_scout_failure_degrades_not_stops`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Analysis: three read-only scouts explore the repo and its data first`.
+
+### Task 26: Validate a reviewer's objection before acting on it
+
+**Files:**
+- Modify: `proofline/agent.py` (`review`, `_review_gate`)
+- Create: `proofline/prompts/review_validate.md`
+- Test: `tests/test_agent_loop.py`
+
+**Interfaces:**
+- **Produces:** `validate_problems(ctx, t, base, problems: list[str]) -> tuple[list[str], list[dict]]`. It returns the kept problems and the dropped ones as `[{"problem", "why"}]`.
+  - One `ask_json` call on `review` (tag `<tid>-validate`, tries=2) gets the problems, the diff (`ctx.git.diff(base, 3)`, cut to 6,000 characters) and the files that each problem names (cut to 3,000 characters each). It answers `{"keep": [int], "why": {"<index>": "..."}}`.
+  - When the call fails, every problem is kept.
+- **`_review_gate`** sends back only the kept problems. Each dropped one is appended to `t["history"]` as `{"review_dropped": ..., "why": ...}` and emitted as `review.dropped`. With none kept, the review passes.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_invalid_objection_dropped_and_task_passes`
+  - `test_validator_failure_keeps_all`
+  - `test_dropped_objection_recorded`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Review: objections are validated by a second call before the coder sees them`.
+
+### Task 27: The reviewer names the wrong implementation a test would still pass
+
+**Files:**
+- Modify: `proofline/prompts/review.md`, `proofline/agent.py` (`review`, which parses the answer)
+- Test: `tests/test_agent_loop.py`
+
+**Interfaces:**
+- **Consumes:** the requirement flag `result` (Task 21) and `validate_problems` (Task 26).
+- **Produces:** when any requirement of the task has `result: True`, the review prompt adds:
+  > WEAK TEST CHECK: name one plausible wrong implementation (for example one that returns an empty or default result) that would still pass this acceptance test, or write WEAK: NONE.
+  - A line `WEAK: <text>` other than `NONE` becomes the problem `[weak test] <text>`. It goes through `validate_problems` like any other.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_weak_test_answer_becomes_objection`: the T06 test, with the scripted answer "WEAK: returns a plan with no assignments".
+  - `test_weak_none_adds_nothing`
+  - `test_weak_check_only_for_result_requirements`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Review: name the wrong implementation a result test would miss`.
+
+### Task 28: No silent fallbacks inside Proofline
+
+**Files:**
+- Modify: `proofline/design.py` (`make_design` fallback), `proofline/spec.py` (the `plan_tasks` fallback), `proofline/report.py` (a "Degraded" section)
+- Test: `tests/test_report.py`, `tests/test_design.py`
+
+**Interfaces:**
+- **Produces:** each fallback emits `phase.degraded` with `{"phase", "what", "why"}`:
+  - `design` / "empty design";
+  - `plan` / "one task per requirement";
+  - `spec` / "questions kept as assumptions, nobody asked" (when `ask.wait_s <= 0` and questions exist; emitted from `orchestrator.ask_human`, the one line there);
+  - the existing `index.error` and `memory.error` sites, which also emit `phase.degraded`.
+- **The report** gets `## Degraded`, in both MD and HTML, with one line per event, or "none".
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_empty_design_emits_degraded`
+  - `test_plan_fallback_emits_degraded`
+  - `test_report_lists_degraded`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Every fallback inside Proofline is reported as degraded`.
+
+### Task 29: Read the repo's instruction files
+
+**Files:**
+- Modify: `proofline/config.py` (`context.docs_globs` default), `proofline/agent_context.py` (`project_docs(ctx, files=None)`)
+- Test: `tests/test_agent_context.py`
+
+**Interfaces:**
+- **Produces:** `docs_globs` default = `["CLAUDE.md", "AGENTS.md", ".claude/CLAUDE.md", ".claude/rules/*.md", "README.md", "README.rst", "docs/*.md", "docs/*.rst"]`.
+- **`project_docs(ctx, files=None)`:**
+  - when `files` is given, it adds the `CLAUDE.md` and `AGENTS.md` of every directory from the repo root to each file's parent, nearest last, each once;
+  - order: `knowledge.block` (Task 14) first, then the instruction files, then the rest;
+  - same `docs_max_chars` budget.
+- The task prompt builders (`agent_context` and `pack`) pass the task's `files + new_files`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_nested_claude_md_reaches_only_tasks_in_that_dir`: `apps/api/CLAUDE.md` reaches a task editing `apps/api/src/x.ts`, not one editing `apps/web/src/y.tsx`.
+  - `test_instruction_files_loaded_before_readme`
+  - `test_file_loaded_once`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Context: the repo's CLAUDE.md, AGENTS.md and rules are read first`.
