@@ -113,3 +113,29 @@ Scripted unit tests built from today's runs:
 | **Instruction changes are announced**: a changed or removed instruction file is rendered to the model as changed ("…no longer apply") | Part 3 rebuilds `docs/decisions.md`, but a running task's agent is not told that a decision it used was superseded | **H.** A decision superseded while a task is running reaches that agent as a note before its next step: "D<old> was superseded by D<new>: <answer>" (31) |
 | **Permissions as ordered rules** (action and resource wildcards, last match wins, `deny > ask > allow`) | Part 3's probe allowlist is a hand-written function | Builder note for Task 15: write `read_only` as an ordered rule list in that style, not nested ifs |
 | **Bounded resume**: a turn interrupted repeatedly is ended, not resumed forever | The watchdog restarts a run; the number of resumes of the same task is not capped | Folded into Task 30: a task resumed 2 times after a crash is marked blocked with "interrupted repeatedly" |
+
+### Runtime trace (REA process capture, 2026-12-18)
+
+opencode 1.17.13 was run headless (`opencode run --format json --pure`) on a 3-line bug, with the Mac's local `qwen3-8b-mlx` through Ollama, under REA's process capture (processes, terminal, file effects).
+
+**Run 1** was stopped by the idle limit:
+- the first agent request carried **18,509 prompt tokens** (system prompt, tool schemas, `AGENTS.md`, task);
+- prompt processing took 3 min 50 s on the Mac, then the request failed with HTTP 500;
+- opencode printed nothing meanwhile.
+
+**Run 2** got past it, because the prompt cache now held most of the prompt:
+
+| Step | Tokens | What happened |
+|---|---|---|
+| 1 | 13,579 new + 4,947 cached | Ran the test |
+| 2–9 | 35–124 new, about 19–20k cached | Each step took 6–44 s, mostly the model's thinking. The model sent `edit` with an `oldString` that left out the docstring line, and got "Could not find oldString…". It sent the **identical** edit 4 more times, re-reading the file in between, then stopped |
+
+The process exited **0** with the bug unfixed and the test still failing.
+
+Each step started with a git snapshot (`step_start.snapshot`), so every step can be reverted. Startup ran 6 `git` commands and wrote the project id (the root commit hash) to `.git/opencode`.
+
+**Lessons for Proofline:**
+1. **Keep the prompt prefix stable** so later steps are cache reads. On local models, the first request's prompt processing is the real cost.
+2. **A generic "must match exactly" error is not enough for a weak model.** Proofline already returns the nearest region, which is right.
+3. **An identical failing call must not repeat freely.** Task 30 now covers it.
+4. **The harness's own "done" is not evidence.** opencode's exit 0 with a failing test is why Proofline gates on the test, never on the model saying it finished.

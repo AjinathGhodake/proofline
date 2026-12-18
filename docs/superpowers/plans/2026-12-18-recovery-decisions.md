@@ -816,12 +816,14 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
 
 **Interfaces:**
 - **In the agent loop:** keep `t["gate_streak"] = {"gate": str, "count": int}`. Each failed gate check (the `GateResult.reason` of a `test`, `check` or done-gate run) with the same reason as the last one increments the count; any other result resets it. At 3, the rung ends with `end("blocked", f"repeated {reason} (3 times in a row)")`, without using its remaining steps.
+- **Identical failing calls:** keep the last failed action as `(name, args)` with its error. When the same action with the same args fails with the same error twice in a row, the next observation gets this note: "You repeated the same failing call; it will fail again. Read the file or change the call." A third repeat counts as a gate failure for the streak. (Seen in the opencode REA trace of 2026-12-18: a weak model sent the same `edit` with a wrong `oldString` 4 times, then stopped, and the harness exited 0 with the bug unfixed.)
 - **On resume:** a task found `running` at run start gets `t["resumes"] += 1`. At 2, it is set `blocked` with the note "interrupted repeatedly; not resumed again", and recovery decides.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_same_gate_three_times_ends_rung`
   - `test_different_gate_resets_streak`
   - `test_task_resumed_twice_is_blocked`
+  - `test_identical_failing_call_gets_note_then_counts`
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the focused tests, then the full suite.
