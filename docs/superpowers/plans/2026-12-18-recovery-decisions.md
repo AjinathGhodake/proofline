@@ -19,7 +19,7 @@
 
 ## Global Constraints
 
-- The menu, in this order, with these exact names: `MENU = ("rewrite", "split", "more_steps", "fix_base", "replan_later", "defer", "drop", "reinterpret")`. The fallback actions are `retry` and `split`, and they are recorded under those names.
+- The menu, in this order, with these exact names: `MENU = ("rewrite", "split", "more_steps", "fix_base", "replan_later", "defer", "drop", "reinterpret")` (Task 3 adds `already_done` at the end of it, plus the fallback names `retry` and `split`: `MENU + ("already_done",)`. The fallback actions are `retry` and `split`, and they are recorded under those names.
 - Config under `tasks`:
   - `recovery: "auto"`; `"off"` brings back today's behaviour exactly;
   - `recovery_ask: ["drop_must", "reinterpret"]`;
@@ -130,6 +130,11 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
   - `reinterpret`: does the same, stores `t["original_steps"]` once, and sets `meaning_changed = {"old": <req text>, "new": params.meaning, "why": why}` on each of the task's requirements.
   - `more_steps`: sets `t["max_steps"] = min(2*cfg, max(cfg, int(t.get("max_steps") or cfg)) + steps_needed)` and `t["start_rung"] = "fast_loop"`, then re-queues.
   - `split`: calls `split_task`. Each sub-task gets `recovery_used = list(parent's)`. With recovery `auto`, it also gets `auto_retries = 0` (this undoes today's lock).
+  - `already_done` (added 2026-12-18 after the Task 2 rerun, where T02 blocked twice with "R2 is already implemented"):
+    - **Allowed when** the stuck reason says the work already exists and a test of the requirement passes on the current code.
+    - **Params:** `{"test": "<path to a test file the agent wrote>"}`.
+    - **Apply:** run that test once. If it passes and the full suite has no new failures, mark the task `passed` with the note "already implemented; verified by <test>", commit the test, and release the dependants. Otherwise fall back to `retry`.
+    - **Never** used for a task whose acceptance test failed after a code change.
   - After any of these five, call `orchestrator.release_dependants(st["tasks"], t["id"])`, so tasks already given up as "dependency blocked" wait for the follow-up instead.
 
 - [ ] **Step 1: Write the failing tests:**
@@ -137,6 +142,8 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
   - `test_apply_reinterpret_records_meaning_and_original`
   - `test_apply_more_steps_sets_budget_and_rung`: the cap is applied.
   - `test_split_pieces_inherit_recovery_used`
+  - `test_already_done_verifies_and_passes`
+  - `test_already_done_falls_back_when_test_fails`
   - `test_retrying_options_release_given_up_dependants`
   - `test_ladder_start_rung_override`
   - `test_agent_reads_task_max_steps`: in test_agent_loop, with `t["max_steps"] = 2`, the loop stops after 2 steps.
