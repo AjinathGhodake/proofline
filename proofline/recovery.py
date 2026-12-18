@@ -1,24 +1,32 @@
-"""Recovery rules for blocked tasks. Pure functions: no I/O, no orchestrator import."""
+"""Recovery rules: which options the factory may offer for a blocked or stuck task. Pure functions. The caller passes
+in the config and the clock, so this module never imports the orchestrator."""
+from __future__ import annotations
+
+from . import ladder
 
 MENU = ('rewrite', 'split', 'more_steps', 'fix_base', 'replan_later', 'defer', 'drop', 'reinterpret')
 NO_ATTEMPT = ('drop', 'defer', 'replan_later')
 
 
-def allowed_options(t, tasks, cfg, now, stop_at, max_minutes):
-    tc = cfg.get("tasks", {})
-    if tc.get("recovery", "auto") == "off":
+def allowed_options(t: dict, tasks: list[dict], cfg, now: float, stop_at: float, max_minutes: float) -> list[str]:
+    tcfg = cfg["tasks"] if "tasks" in cfg else {}
+    if tcfg.get("recovery") == "off":  # recovery off: no option is offered, as before
         return []
-    used = set(t.get("recovery_used") or [])
-    if len(used) >= tc.get("recovery_max_per_task", 3):
+    cap = int(tcfg.get("recovery_max_per_task") or 3)
+    used = list(t.get("recovery_used") or [])
+    if len(used) >= cap:  # this task has used its recovery decisions
         return []
-    pool = NO_ATTEMPT if now > stop_at - max_minutes * 60 * 0.5 else MENU
-    return [o for o in MENU if o in pool and o not in used]
+    if t.get("blocked_reason") == ladder.CAP:  # the Claude cap is hit: only options that spend no model call
+        return [o for o in MENU if o in NO_ATTEMPT]
+    if now > stop_at - max_minutes * 60 * 0.5:  # time is short: only options that spend no model call
+        return [o for o in MENU if o in NO_ATTEMPT]
+    return [o for o in MENU if o not in used]
 
 
-def dependants(tasks, tid):
-    return [x for x in tasks if tid in (x.get("dep_ids") or [])]
+def dependants(tasks: list[dict], tid: str) -> list[dict]:
+    return [t for t in tasks if tid in (t.get("dep_ids") or [])]
 
 
-def consumers(tasks, t):
+def consumers(tasks: list[dict], t: dict) -> list[dict]:
     produced = set(t.get("produces") or [])
-    return [x for x in tasks if produced & set(x.get("consumes") or [])]
+    return [u for u in tasks if u.get("id") != t.get("id") and produced & set(u.get("consumes") or [])]
