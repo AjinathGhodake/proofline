@@ -242,4 +242,5 @@ def test_checks_line_mentions_migrations(ctx_stub):
     line = checks_line(ctx_stub, "tests/test_calc.py")
     assert "DATABASE MIGRATIONS" in line and "pnpm --filter ./apps/api run db:generate" in line
     assert "the schema (see apps/api/drizzle.config.ts)" in line
+    assert "never by a migration file name or count" in line  # the agent's own test must not pin a file name
     assert "DATABASE MIGRATIONS" in opening_message(ctx_stub, task(), "tests/test_calc.py")

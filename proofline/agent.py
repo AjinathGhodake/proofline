@@ -100,6 +100,11 @@ def run_tests_note(t: dict, summary: str) -> str:
             f"{' '.join(str(summary).split())[:500] or '(none)'}. Reject it if it weakens what those tests check.\n") if made else ""
 
 
+def _migration_review_note(ctx) -> str:
+    rule = gates.migration_rule(ctx)
+    return rule + "Never reject a change for a migration's file name or number.\n" if rule else ""
+
+
 def review(ctx, t: dict, base: str, test_file: str, summary: str = "") -> list[str]:
     """Another model reads the change against the requirement and the project's docs. Returns what must be fixed.
     summary is the done action's, which is the only reason given for editing a run-made test."""
@@ -110,7 +115,7 @@ def review(ctx, t: dict, base: str, test_file: str, summary: str = "") -> list[s
     reqs = "\n".join(f"{r['id']}: {r['text']}\n" + "\n".join(f"  - {a}" for a in r.get("acceptance", [])) for r in _reqs_for(ctx, t))
     later = "; ".join(x["title"] for x in ctx.state.get("tasks", []) if x.get("status") == "pending") or "(none)"
     user = prompt("review", task=t.get("title", ""), steps=t.get("steps", ""), requirements=reqs, later=later,
-                  run_tests=run_tests_note(t, summary), docs=project_docs(ctx), diff=gates.review_diff(ctx, ctx.git.diff(base, unified=3))[:24000],
+                  run_tests=run_tests_note(t, summary) + _migration_review_note(ctx), docs=project_docs(ctx), diff=gates.review_diff(ctx, ctx.git.diff(base, unified=3))[:24000],
                   sources="\n".join(f"### {p}\n```\n{_read(ctx, p, 9000)}\n```" for p in near))
 
     def valid(obj):

@@ -27,7 +27,8 @@ def run_oneshot(ctx, t: dict, base: str, deadline: float, pack: Pack, repair: st
         test_file = guess_test_file(ctx, t, t["files"])
         t["test_file"] = test_file
         user = t["oneshot_user"] = pack.text + "\n\n" + prompt("oneshot", test_file=test_file,
-                                                                framework=ctx.tc.get("framework"))
+                                                                framework=ctx.tc.get("framework"),
+                                                                migrations=gates.migration_rule(ctx))
     messages = [system(), {"role": "user", "content": user}]
     if repair:
         messages += [{"role": "assistant", "content": t["oneshot_reply"]},

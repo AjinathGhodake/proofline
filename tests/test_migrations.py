@@ -317,3 +317,9 @@ def test_only_snapshots_are_exempt_from_the_diff_cap(tmp_path):
         _w(e.repo / "drizzle" / name, "select 1;\n" * 900)
         assert any("diff too large" in p for p in gates.anticheat(e.ctx, e.base)), name
         (e.repo / "drizzle" / name).unlink()
+
+
+def test_oneshot_prompt_carries_the_migration_rule():
+    from proofline.spec import prompt
+    assert "RULE-LINE" in prompt("oneshot", test_file="t.ts", framework="vitest", migrations="RULE-LINE\n")
+    assert "$migrations" not in prompt("oneshot", test_file="t.ts", framework="vitest", migrations="")

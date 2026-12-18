@@ -141,7 +141,8 @@ def checks_line(ctx, test_file: str) -> str:
             f"tests: {test_one_cmd(ctx.tc, [test_file]) or '(use the test action)'}\n")
     for m in ctx.tc.get("migrations") or []:
         line += (f"DATABASE MIGRATIONS: edit the schema (see {m.get('config')}) then run \"{m.get('cmd')}\"; never write or "
-                 f"edit migration SQL or the journal by hand; delete a broken migration file with \"git rm <path>\".\n")
+                 f"edit migration SQL or the journal by hand; delete a broken migration file with \"git rm <path>\". "
+                 f"Test a schema change by its effect, never by a migration file name or count.\n")
         bad = gates.unjournaled_files(ctx.root, m)
         if bad:
             line += (f" Known broken (not in the journal, Drizzle never applies them): {', '.join(bad)}; if your task changes the "

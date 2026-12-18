@@ -277,6 +277,35 @@ NOT_DONE = re.compile(r"\bnot (?:yet )?implemented\b|\bcoming soon\b", re.I)
 REMOVAL_ASKED = re.compile(r"\b(remove|delete|drop|strip|get rid of)\b", re.I)
 
 
+MIGRATION_FILE = re.compile(r"(?<![\w/.-])(?:[\w.-]+/)*\d{4}_[\w-]+\.sql\b")
+
+
+def migration_rule(ctx) -> str:
+    """One line per migration setup for every prompt that plans, writes tests for or reviews a change: the generator
+    picks migration file names and numbers, so nothing may name, number or test for one. "" without setups."""
+    return "".join(f'DATABASE MIGRATIONS ARE GENERATED: "{m.get("cmd")}" writes the migration files and picks their names '
+                   "and numbers. Never name, number or require a migration file; describe the schema change (tables, "
+                   "columns, constraints). Check a schema change by its effect (after migrating, the table and its columns "
+                   "exist and rows round-trip), never by a migration file name or count.\n"
+                   for m in ctx.tc.get("migrations") or [])
+
+
+def scrub_migration_names(ctx, task: dict) -> dict:
+    """A planned task must not pin a migration file the generator will name differently: drop migration-folder paths
+    from its files and replace NNNN_name.sql in its steps. A task left with no file keeps the setup's config."""
+    setups = ctx.tc.get("migrations") or []
+    if not setups:
+        return task
+    outs = _migration_outs(ctx)
+    inside = lambda f: any(f == o or f.startswith(o + "/") for o in outs)  # noqa: E731
+    files = [f for f in task.get("files") or [] if not inside(f)]
+    new = [f for f in task.get("new_files") or [] if not inside(f)]
+    if not files and not new:
+        files = [setups[0].get("config")] if setups[0].get("config") else []
+    return {**task, "files": files, "new_files": new,
+            "steps": MIGRATION_FILE.sub("a generated migration", str(task.get("steps") or ""))}
+
+
 def _migration_outs(ctx) -> list[str]:
     return [o for m in ctx.tc.get("migrations") or [] if (o := str(m.get("out") or "").strip("/"))]
 

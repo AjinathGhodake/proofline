@@ -10,7 +10,7 @@ CODEBASE MAP (path: symbols):
 $map
 
 TESTS: framework = $framework. Existing test files: $test_examples
-
+$migrations
 Rules:
 - Each task delivers ONE behaviour of one requirement and changes 1 to 3 source files.
 - "files" must be paths that exist in the map. Files to create go in "new_files".

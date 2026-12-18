@@ -6,6 +6,7 @@ import re
 from pathlib import Path
 from string import Template
 
+from . import gates
 from .llm import BudgetExceeded, DeadlineHit, LLMError
 from .protocol import ParseError, extract_json
 
@@ -414,9 +415,9 @@ def plan_tasks(ctx, reqs: list[dict], files: list[str], repo_map: str, test_exam
 
     user = prompt("plan", requirements=render_reqs(reqs), extra=extra, map=repo_map, docs=docs,
                   framework=ctx.tc.get("framework"), test_examples=", ".join(test_examples[:8]) or "(none)",
-                  max_tasks=max_tasks)
+                  max_tasks=max_tasks, migrations=gates.migration_rule(ctx))
     try:
-        tasks = ask_json(ctx, "plan", user, validate, "plan", max_tokens=6000)
+        tasks = [gates.scrub_migration_names(ctx, t) for t in ask_json(ctx, "plan", user, validate, "plan", max_tokens=6000)]
     except Invalid as e:
         ctx.ev.emit("plan.fallback", reason=str(e)[:300])
         tasks = [{"title": r["text"][:120], "req_ids": [r["id"]], "files": [], "new_files": [], "test_file": "",

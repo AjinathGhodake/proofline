@@ -992,3 +992,20 @@ def test_a_read_batch_gets_one_budget_hint(loop_env):
     loop_env.script([ls(), ls(), batch] + happy())
     run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future())
     assert loop_env.observations()[2].count("steps left") == 1
+
+
+def test_review_is_told_migrations_are_generated(loop_env):
+    loop_env.ctx.tc["migrations"] = [{"dir": "", "config": "drizzle.config.ts", "out": "drizzle",
+                                      "journal": "drizzle/meta/_journal.json", "cmd": "npx drizzle-kit generate"}]
+    asked = reviewed(loop_env, OK)
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert 'DATABASE MIGRATIONS ARE GENERATED: "npx drizzle-kit generate"' in asked[0]
+    assert "Never reject a change for a migration's file name or number." in asked[0]
+
+
+def test_review_without_migrations_has_no_migration_rule(loop_env):
+    asked = reviewed(loop_env, OK)
+    loop_env.script(happy())
+    assert run_agent(loop_env.ctx, loop_env.t, loop_env.base, far_future()) == "passed"
+    assert "MIGRATIONS ARE GENERATED" not in asked[0]

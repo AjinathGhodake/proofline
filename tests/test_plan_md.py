@@ -149,3 +149,37 @@ def test_names_given_as_one_string_are_split(ctx, monkeypatch):
                                     "produces": "subtract(a, b), negate(a)\nRow type"}])
     assert out[0]["consumes"] == ["load_rows() in db.py", "add(a, b)"]
     assert out[0]["produces"] == ["subtract(a, b)", "negate(a)", "Row type"]
+
+
+DRIZZLE = {"dir": "", "config": "drizzle.config.ts", "out": "drizzle", "journal": "drizzle/meta/_journal.json",
+           "cmd": "npx drizzle-kit generate"}
+
+
+def test_plan_prompt_says_migrations_are_generated(ctx, monkeypatch):
+    asked = []
+    monkeypatch.setattr(spec, "ask_json", lambda c, role, user, validate, tag, **kw: asked.append(user) or validate(
+        {"tasks": [{"title": "A", "requirements": ["R1"], "files": ["calc.py"]}]}))
+    plan_tasks(ctx, ctx.state["requirements"], ["calc.py"], "calc.py: add", [], max_tasks=5)
+    assert "MIGRATIONS ARE GENERATED" not in asked[0]
+    ctx.tc["migrations"] = [DRIZZLE]
+    plan_tasks(ctx, ctx.state["requirements"], ["calc.py"], "calc.py: add", [], max_tasks=5)
+    assert 'DATABASE MIGRATIONS ARE GENERATED: "npx drizzle-kit generate" writes the migration files' in asked[1]
+    assert "never by a migration file name or count" in asked[1]
+
+
+def test_plan_drops_migration_file_names(ctx, monkeypatch):
+    ctx.tc["migrations"] = [DRIZZLE]
+    out = _plan(ctx, monkeypatch, [
+        {"title": "A", "requirements": ["R1"], "files": ["calc.py"], "new_files": ["drizzle/0002_plan_cols.sql"],
+         "steps": "Add columns and write drizzle/0002_plan_cols.sql, then 0003_more.sql."},
+        {"title": "B", "requirements": ["R1"], "new_files": ["drizzle/0004_only.sql"], "steps": "Only a migration."}])
+    assert out[0]["new_files"] == [] and out[0]["files"] == ["calc.py"]
+    assert "0002_plan_cols" not in out[0]["steps"] and "0003_more" not in out[0]["steps"]
+    assert "a generated migration" in out[0]["steps"]
+    assert out[1]["files"] == ["drizzle.config.ts"] and out[1]["new_files"] == []
+
+
+def test_plan_without_migrations_keeps_sql_names(ctx, monkeypatch):
+    out = _plan(ctx, monkeypatch, [{"title": "A", "requirements": ["R1"], "files": ["calc.py"],
+                                    "new_files": ["db/0002_x.sql"], "steps": "write db/0002_x.sql"}])
+    assert out[0]["new_files"] == ["db/0002_x.sql"] and "db/0002_x.sql" in out[0]["steps"]
