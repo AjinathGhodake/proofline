@@ -24,7 +24,7 @@ def allowed_options(t: dict, tasks: list[dict], cfg, now: float, stop_at: float,
 
 
 def dependants(tasks: list[dict], tid: str) -> list[dict]:
-    return [t for t in tasks if tid in (t.get("dep_ids") or [])]
+    return [t for t in tasks if t.get("status") == "pending" and tid in (t.get("dep_ids") or [])]
 
 
 def consumers(tasks: list[dict], t: dict) -> list[dict]:
