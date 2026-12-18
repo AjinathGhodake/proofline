@@ -29,4 +29,4 @@ def dependants(tasks: list[dict], tid: str) -> list[dict]:
 
 def consumers(tasks: list[dict], t: dict) -> list[dict]:
     produced = set(t.get("produces") or [])
-    return [u for u in tasks if u.get("id") != t.get("id") and produced & set(u.get("consumes") or [])]
+    return [u for u in dependants(tasks, t.get("id")) if produced & set(u.get("consumes") or [])]
