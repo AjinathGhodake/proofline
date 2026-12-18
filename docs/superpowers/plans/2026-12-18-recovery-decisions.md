@@ -398,29 +398,265 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
 - [ ] **Step 4:** Run the full suite.
 - [ ] **Step 5: Commit** with the message `Recovery: baseline, analysis, spec, plan and final-gate errors go to the recovery agent`.
 
-### Task 14: A design assumption is checked against the real data
+---
 
-The Tankwise run of 2026-12-18 passed 14/14 tasks, yet Generate plan returned an empty plan for every seeded voyage. The analysis phase asked "Can one order be split across several tanks?". The spec and design phases then assumed "each order occupies exactly one tank", but only 5 of 66 planned orders fit in any single tank, and `docs/domain.md` says a bill of lading is "one per order per tank". Every gate passed because the test fixtures used small orders. This is a phase error that no gate reports, so the recovery agent never sees it.
+## Part 3: evidence before decisions, and one knowledge file every agent reads (Aj, 2026-12-18)
+
+**Spec:** `docs/superpowers/specs/2026-12-18-evidence-and-knowledge-design.md` (approved 2026-12-18; its "Settled after the builder check" section is binding). These tasks run after Task 13, in this order. They replace the earlier Task 14.
+
+**Part 3 constraints (on top of the Global Constraints above):**
+- New config section `grounding`: `{"enabled": True, "max_items": 20, "calls_per_item": 2, "cap_chars": 6000, "probe_timeout_s": 60}`. `enabled: False` turns off Tasks 14–18 and 21; `tasks.recovery: "off"` turns off the default in Task 18 and the routing in Tasks 22–23.
+- The knowledge file is `docs/decisions.md` in the target repo, and a decision id is `D<n>`, permanent and never reused.
+- The statuses, written exactly like this: `open`, `confirmed by evidence`, `confirmed by <who>`, `unconfirmed default`, `superseded by D<n>`, `lesson`.
+- The code lives in `proofline/knowledge.py` (the file) and `proofline/grounding.py` (the evidence step). `proofline/evidence.py` is the event log; do not touch it.
+
+**Part 3 review focus:**
+1. **A quote that is close but not exact.** Whitespace and case are normalised, and nothing else: a paraphrase is rejected. Test: `test_quote_must_appear_in_file` (Task 15).
+2. **An existing `docs/decisions.md` written by a person,** with extra prose between the entries. Parsing keeps the prose, and a flush never deletes it. Test: `test_flush_keeps_unparsed_prose` (Task 14).
+3. **A probe that writes** (`DELETE`, `UPDATE`, `rm`, `>` redirection, `;` chaining). It is never run. Test: `test_read_only_rejects_writes_and_chaining` (Task 15).
+4. **A run resumed after a crash between two flushes.** No entry is duplicated, and a question is never asked twice. Test: `test_flush_idempotent_and_asks_once` (Task 16).
+5. **Every task held by open decisions at the start of the tasks phase.** The defaults apply at once; the run never idles. Test: `test_all_held_applies_defaults` (Task 18).
+
+### Task 14: The knowledge file
 
 **Files:**
-- Modify: `proofline/recovery.py`, `proofline/orchestrator.py` (after `phase_plan`, and in the final gate)
-- Create: `proofline/prompts/assumption_check.md`
-- Test: `tests/test_recovery.py`
+- Create: `proofline/knowledge.py`
+- Modify: `proofline/agent_context.py` (`project_docs`), `proofline/config.py` (the `grounding` defaults)
+- Test: `tests/test_knowledge.py`
 
 **Interfaces:**
-- `check_assumptions(ctx) -> list[dict]`. For each assumption in `st["assumptions"]` and each design decision that answers an analysis question:
-  - one `ask_json` call on `plan` is given the assumption, the project docs and a repo map, and returns either `{"probe": "<one read-only shell command>"}` or `{"probe": null}`;
-  - the probe runs through `ctx.sh` with a 60 s timeout, and only when it matches the allowlist: `grep`, `rg`, `cat`, `head`, `wc`, `jq`, `psql -c "select …"`, or the toolchain's test runner on a named file;
-  - a second call returns `{"holds": bool, "evidence": "..."}`.
-- An assumption that does not hold goes to `on_phase_error(ctx, "design", "assumption", evidence)`. Its PHASE_MENU gains `revise_design`: the design is changed, as in `fix_design`, every task already planned that used the assumption is rewritten, and any passed task whose behaviour changes is marked `stale`.
-- Final gate: when `report.smoke` is configured (a list of `{cmd, expect}` entries), each smoke command runs once on the seeded app. A failure goes to `on_phase_error(ctx, "final", "smoke", out)`.
+- **Produces:**
+  - An entry is a dict: `{"id": "D7", "title": str, "status": str, "question": str, "answer": str, "evidence": str, "affects": list[str], "decided": str, "asked_at": float | None, "options": list[str], "keeps_open": str}`.
+  - `parse(text: str) -> tuple[list[dict], str]` returns the entries and the prose that is not part of any entry.
+  - `render(entries: list[dict], prose: str = "") -> str` writes `# Decisions`, then the prose, then one `## D<n>: <title>` block per entry with `- Status:`, `- Question:`, `- Answer:`, `- Evidence:`, `- Affects:` and `- Decided:` lines (empty lines are left out).
+  - `next_id(entries) -> str`
+  - `add(st: dict, **fields) -> str`: appends to `st["decisions"]` and returns the new id.
+  - `get(st, did) -> dict | None`
+  - `capped(entries, cap_chars: int) -> list[dict]`. Removal order: `superseded by` entries, then `lesson` entries (oldest first), then `confirmed` entries (oldest first). `open` and `unconfirmed default` entries are never removed.
+  - `load_existing(ctx) -> None`: at run start, merges the entries of `<repo>/docs/decisions.md` into `st["decisions"]` and keeps its prose in `st["decisions_prose"]`.
+  - `flush(ctx) -> bool`: renders `capped(st["decisions"])` to `<repo>/docs/decisions.md` and commits only that path with the message `proofline: decisions <ids>`. Returns False when nothing changed.
+  - `block(ctx) -> str`: the rendered file under `cap_chars`, headed `DECISIONS (read first; never contradict a confirmed one):`, or `""`.
+- `project_docs(ctx)` puts `knowledge.block(ctx)` first and skips `docs/decisions.md` in its glob loop. The 6,000 characters are on top of `docs_max_chars`.
 
-- [ ] **Step 1: Write the failing tests**, with a scripted model:
-  - `test_assumption_contradicted_by_probe_goes_to_recovery`: the assumption is "one order per tank" and the probe output shows the order volumes above the tank capacities.
-  - `test_probe_outside_allowlist_not_run`
-  - `test_revise_design_marks_dependent_passed_task_stale`
+- [ ] **Step 1: Write the failing tests:**
+  - `test_parse_render_roundtrip`: render, then parse, gives the same entries.
+  - `test_next_id_never_reuses`: with D1, D3 and a superseded D4, the next id is `D5`.
+  - `test_capped_drops_superseded_then_lessons_keeps_open`
+  - `test_flush_keeps_unparsed_prose`
+  - `test_project_docs_puts_decisions_first_and_once`
+- [ ] **Step 2:** Run `.venv/bin/python -m pytest -q tests/test_knowledge.py`. Expected: FAIL (no module).
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite. Expected: all pass.
+- [ ] **Step 5: Commit** with the message `Knowledge: docs/decisions.md, read first by every agent`.
+
+### Task 15: The evidence step
+
+**Files:**
+- Create: `proofline/grounding.py`, `proofline/prompts/grounding.md`
+- Test: `tests/test_grounding.py`
+
+**Interfaces:**
+- **Consumes:** `spec.ask_json`, `spec.prompt`, `ctx.sh`, `knowledge.block`, `agent_context.project_docs`.
+- **Produces:**
+  - `read_only(cmd: str, tc: dict) -> bool`. It allows `grep`, `rg`, `cat`, `head`, `wc`, `jq` and `find` (with no `-exec` or `-delete`). It also allows a single `select` through a database client that `tc["install"]` or `tc["test"]` already names, and `tc["test_one"]` on a named file. It refuses `;`, `&&`, `||`, `>`, `|` into a non-allowed command, backticks and `$(`.
+  - `quote_in_file(root, path: str, quote: str) -> bool`: true when the quote appears in the file after case is folded and whitespace is collapsed.
+  - `resolve(ctx, item: str) -> dict`. Its result is one of:
+    - `{"status": "confirmed by evidence", "answer", "evidence"}`;
+    - `{"status": "open", "options": [...], "keeps_open": str, "why": str}`.
+- **The first call** (on `plan`, tag `ground-<n>`) answers `{"source": "doc"|"code"|"probe"|"none", ...}`, as the spec describes.
+  - A `doc` or `code` answer whose quote fails `quote_in_file` gets one retry, then the item stays open.
+  - A `probe` that fails `read_only`, times out or returns nothing leaves the item open.
+  - Otherwise a second call returns `{"answer", "holds": bool}`, and the evidence is `<cmd> → <first 300 chars of output>`.
+- At most `grounding.calls_per_item` calls per item.
+
+- [ ] **Step 1: Write the failing tests** (scripted `ask_json` and `ctx.sh`, using today's Tankwise wording):
+  - `test_quote_must_appear_in_file`: `docs/domain.md` containing "one per order per tank" resolves; a paraphrase stays `open`.
+  - `test_probe_answers_split_question`: the probe output `61` resolves to an answer whose evidence holds the command and the output.
+  - `test_read_only_rejects_writes_and_chaining`: `select 1; delete from t`, `cat a > b` and `rm x` are all refused.
+  - `test_none_requires_keeps_open_in_options`
+  - `test_call_cap_per_item`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Grounding: every assumption gets a checked source or stays open`.
+
+### Task 16: Wire the evidence step into the spec phase
+
+**Files:**
+- Modify: `proofline/orchestrator.py` (`phase_spec`, and the run start, which calls `knowledge.load_existing`)
+- Test: `tests/test_grounding_wiring.py`
+
+**Interfaces:**
+- **Consumes:** `grounding.resolve`, `knowledge.add/flush/load_existing`.
+- **Produces:** after `make_requirements`, `ground_items(ctx) -> None`.
+  - **Items:** each assumption and each analysis question (the `QUESTION_PREFIX` ones, with the prefix removed). Items already present as an entry's `question` are skipped.
+  - **Order:** items linked to a must requirement first, then should, then could, then the rest. The link is a requirement id, or a word shared with the requirement text.
+  - **Cap:** the first `grounding.max_items` are resolved. The rest are added as `open` entries with the evidence `not checked (cap)`.
+  - **Recording:** every result becomes an entry. An `open` entry also gets a line appended to `run_dir/QUESTIONS.md` (the question, the options, and "Recommended: <keeps_open>. Answer in the inbox: D<n> <your answer>"), and `asked_at` is set. An entry whose `asked_at` is already set is never asked again.
+  - **Flush:** `knowledge.flush(ctx)` runs at the end of the spec phase.
+  - **Resume:** a resumed run that already has `st["decisions_grounded"] = True` skips all of this.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_items_ordered_by_priority_and_capped`
+  - `test_flush_idempotent_and_asks_once`: run `ground_items` twice (a resume); the entries and the `QUESTIONS.md` lines are not duplicated.
+  - `test_existing_confirmed_entry_not_regrounded`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Spec phase grounds every assumption and records it in docs/decisions.md`.
+
+### Task 17: The design may not contradict a decision
+
+**Files:**
+- Modify: `proofline/design.py` (`make_design` passes `knowledge.block`), `proofline/prompts/design.md` (each decision ends with `(rests on D<n>, …)` when it relies on an entry), `proofline/knowledge.py` (`contradicts`)
+- Test: `tests/test_knowledge.py`
+
+**Interfaces:**
+- **Produces:**
+  - `knowledge.ids_in(text) -> list[str]`
+  - `knowledge.contradicts(decision: str, entries: list[dict]) -> list[str]`. It returns the ids of `confirmed …` entries that the decision cites, or whose `affects` terms appear in it, where the decision contains a negation (`not`, `no `, `never`, `exactly one`, `only one`, `single`) within 8 words of a term from that entry's answer that the answer does not negate.
+- **In `make_design`:** if any decision contradicts, there is one retry with "These decisions contradict confirmed entries: <decision> vs D<n>: <answer>". If it still contradicts, call `recovery.on_phase_error(ctx, "design", "contradiction", text)`, then add an `open` entry naming the conflict.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_contradicts_one_tank_vs_split_answer`: "Each order occupies exactly one tank" against D1 "Yes, an order may span several tanks" returns `["D1"]`.
+  - `test_no_contradiction_when_consistent`
+  - `test_design_retried_once_then_phase_error`: the design call is scripted.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Design: never contradict a confirmed decision`.
+
+### Task 18: Tasks wait for open decisions; then the default that keeps the others open
+
+**Files:**
+- Modify: `proofline/spec.py` (the `plan_tasks` validator keeps `decisions: list[str]` matching `D\d+`), `proofline/prompts/plan.md` (each task lists the decision ids its steps rely on), `proofline/orchestrator.py` (`next_task`, `apply_defaults`)
+- Test: `tests/test_decision_holds.py`
+
+**Interfaces:**
+- **Consumes:** `knowledge.get/flush`.
+- **Produces:**
+  - **In `next_task`:** a pending task with any decision whose status is `open` is held with `held_by = ["D<n>", ...]`, as a task with a blocked dependency is held.
+  - **`apply_defaults(ctx, held) -> list[str]`:**
+    - applies when every pending task is held, or when `stop_new_at() - now < tasks.max_minutes * 60 * len(held)`;
+    - each `open` entry that a held task needs gets `answer = keeps_open` and status `unconfirmed default`;
+    - emits `decision.default`, calls `knowledge.flush`, and releases the held tasks in plan order;
+    - returns the ids it changed.
+  - It is not applied in the spec or plan phase, and not at all when `tasks.recovery == "off"`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_task_with_open_decision_is_held_others_run`
+  - `test_all_held_applies_defaults`
+  - `test_time_short_applies_defaults`
+  - `test_plan_validator_keeps_decision_ids`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Tasks wait for open decisions, then take the default that keeps the others open`.
+
+### Task 19: A human answers a decision
+
+**Files:**
+- Modify: `proofline/messages.py` (the router may target `D<n>`), `proofline/prompts/route.md` (one example: `D3 yes, orders can span tanks`), `proofline/orchestrator.py` (`apply_message`)
+- Test: `tests/test_message_wiring.py`
+
+**Interfaces:**
+- **Produces:** an `answer` whose targets include `D<n>` is applied to that entry.
+  - If the answer agrees with the entry's answer (the model's `read_as` says it confirms, or it states the same option), the status becomes `confirmed by human`.
+  - Otherwise a new entry is added with the human's answer, status `confirmed by human`. The old entry becomes `superseded by D<new>`, and every task listing the old id is re-pointed. Then `recovery.apply` runs with `{"choice": "fix_design", ...}` when Task 9 is merged, or else marks the dependent passed tasks `stale`.
+  - `knowledge.flush` runs after either.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_answer_confirms_default`
+  - `test_answer_overrules_supersedes_and_repoints_tasks`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `A human answer confirms or supersedes a decision`.
+
+### Task 20: Lessons go into the knowledge file
+
+**Files:**
+- Modify: `proofline/memory.py` (`promote`), `docs/design.md` (`~/.proofline/memory` is deprecated)
+- Test: `tests/test_memory.py`
+
+**Interfaces:**
+- **Produces:** when `st["decisions"]` exists (grounding enabled), `promote(cfg, run_dir, st=None) -> int` adds each promoted note as an entry:
+  - `status: "lesson"`, `title` = the note cut to 80 characters, `answer` = the note, `evidence` = `seen <n> times in this run`;
+  - a lesson whose answer already exists is not added again.
+- Without `st`, today's behaviour stays. The orchestrator call at the end of the run passes `ctx.state`, then calls `knowledge.flush`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_promote_writes_lessons_into_decisions`
+  - `test_promote_without_state_keeps_old_memory`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Lessons are written into docs/decisions.md`.
+
+### Task 21: Acceptance tests must prove results on real data
+
+**Files:**
+- Modify: `proofline/spec.py` (`_norm_req` keeps `result: bool`, default False; `prompts/spec.md` asks for it), `proofline/gates.py` (`shape_only` and its use in `check_gates`), `proofline/prompts/test.md` (the rule)
+- Test: `tests/test_gates.py`
+
+**Interfaces:**
+- **Produces:** `gates.shape_only(test_text: str) -> bool`. It is true when every assertion in the test is one of the following, and none compares against a literal value or a length above 0:
+  - `Array.isArray(...)`, `toBeDefined()`, `toBeTruthy()`, `typeof ... ===`;
+  - `toMatchObject` with only keys taken from the request;
+  - `isinstance(...)` or `is not None`.
+- **In `check_gates`:** when any requirement of the task has `result: True` and `shape_only` is true for the acceptance test, the gate fails with "the acceptance test checks only the shape of the result; assert values the code produced from the seeded data". It fails once per task. A second failure blocks the task with that note, and recovery decides.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_shape_only_flags_t06_test`: the T06 Tankwise test from this plan's spec, with `Array.isArray(res.json().assignments)` only, is flagged.
+  - `test_value_assertion_not_shape_only`: `expect(plan.assignments.length).toBeGreaterThan(0)` is not flagged.
+  - `test_gate_applies_only_to_result_requirements`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Gates: a result requirement needs a test that checks values, not shape`.
+
+### Task 22: Smoke checks from the brief's "Done when"
+
+**Files:**
+- Modify: `proofline/spec.py` (`make_smoke`), `proofline/orchestrator.py` (`phase_spec` stores `st["smoke"]`; `phase_final` runs them)
+- Test: `tests/test_smoke.py`
+
+**Interfaces:**
+- **Produces:** `spec.make_smoke(ctx, brief: str) -> list[dict]`.
+  - It makes one `ask_json` call on `plan` that turns each numbered line under a `Done when` heading into `{"name", "cmd", "expect"}`. `expect` is a substring, or `exit0`.
+  - It returns `[]` when the brief has no such heading, or when the toolchain has no test command.
+  - Each `cmd` must start with the toolchain's test command, or with `tc["test_one"]`'s program.
+- **`phase_final`:** after the final test run, it runs the toolchain's install command once (which seeds the data), then each smoke check with `exec.test_timeout_s`.
+  - A failure calls `recovery.on_phase_error(ctx, "final", "smoke", "<name>: <output tail>")`.
+  - The results go to `st["smoke_results"]` and the report. With no checks, the report says "no smoke checks (brief has no Done when)".
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_make_smoke_from_done_when_lines`: uses the Tankwise brief's four lines, with a scripted model.
+  - `test_no_done_when_no_smoke`
   - `test_smoke_failure_calls_phase_recovery`
 - [ ] **Step 2:** Run them. Expected: FAIL.
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the focused tests, then the full suite.
-- [ ] **Step 5: Commit** with the message `Recovery: design assumptions are checked against the real data; smoke failures go to the recovery agent`.
+- [ ] **Step 5: Commit** with the message `Final gate: smoke checks from the brief's Done when`.
+
+### Task 23: A human report of a problem is a bug
+
+**Files:**
+- Modify: `proofline/messages.py` (`KINDS` gains `"bug"`; in `normalize`, a low-confidence `bug` stays `bug`), `proofline/prompts/route.md` (bug outranks change_story), `proofline/orchestrator.py` (`apply_message`)
+- Test: `tests/test_message_wiring.py`
+
+**Interfaces:**
+- **Produces:** a `bug` message creates one task, `kind: "repair"`, `recovery_front: True`, with `req_ids` = the targets (or every requirement its words name). Its steps are:
+  > Reproduce the report in a new acceptance test against the seeded data: "<message>". The test must fail before the fix. Then fix the code.
+  - The reply says the report became T<n>.
+  - A repair task that ends blocked because its test could not be made to fail gets the note "could not reproduce", and an `open` entry with the reporter's words.
+  - If the message also asks for new behaviour, it is routed again as a story after the repair task is queued.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_not_showing_routes_to_bug_and_queues_repair`: uses Aj's 5:13 PM text ("on ui plan still not showing properly. can you check").
+  - `test_low_confidence_bug_still_repair`
+  - `test_unreproducible_bug_recorded_open`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Router: a reported problem becomes a repair task that reproduces it first`.
