@@ -243,3 +243,157 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the full suite.
 - [ ] **Step 5: Commit** with the message `Report: decisions, dropped scope and changed meanings`.
+
+---
+
+## Part 2: any error goes to the recovery agent (Aj, 2026-12-18)
+
+**Spec:** `docs/superpowers/specs/2026-12-18-recovery-any-error-design.md`. These tasks run after Tasks 2–7, in this order. Each one is a Proofline run, with the task text as the brief. The source is today's Tankwise run: a wrong design type (`tankId: number` against text `tanks.id`), two splits that contradicted each other (T13 against T15/T16), a types-only task with no red signal, and T13 rewriting T16's passed test.
+
+### Task 8: The decision and the split see the whole run
+
+**Files:**
+- Modify: `proofline/recovery.py` (`evidence`), `proofline/orchestrator.py` (`split_task`, `requeue_blocked`)
+- Test: `tests/test_recovery.py`
+
+**Interfaces:**
+- Produces: `run_context(ctx, t: dict) -> str`, at most 3,000 characters, with three sections:
+  - "Decisions so far": the last 10 `task.decision` records (task, choice, why);
+  - "Design changes already made (do not reverse)": `st["design_changes"]`, or nothing;
+  - "Tasks that passed since this task started": id, title and produces, for done tasks whose `finished_at` is after `t["started_at"]`, falling back to every done task when the times are missing.
+- `evidence` includes `run_context`.
+- `split_task` adds `run_context` to its `lines`. It also adds "Sub-tasks already created in this run for other failures:" with the id, title and steps (cut to 200 characters) of every pending task that has `split_from` set and was not created from this task.
+- `requeue_blocked` already splits one task at a time; it keeps that order, so each split sees the earlier ones in `st["tasks"]`.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_run_context_lists_passed_since_start`
+  - `test_split_prompt_sees_sibling_split`: two blocked tasks are split in one `requeue_blocked` pass with a scripted `_plan` that captures `extra`, and the second capture names the first split's sub-task ids.
+  - `test_run_context_capped`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Recovery: decisions and splits see the whole run`.
+
+### Task 9: `fix_design`: correct the shared design once
+
+**Files:**
+- Modify: `proofline/recovery.py` (MENU, `allowed_options`, `decide` validation, `apply`), `proofline/orchestrator.py` (`_plan` adds `st["design_changes"]` to `extra`)
+- Test: `tests/test_recovery.py`
+
+**Interfaces:**
+- MENU becomes `("rewrite", "fix_design", "split", "more_steps", "fix_base", "replan_later", "defer", "drop", "reinterpret")`.
+- `design_names(st) -> list[str]`: the type, field and function names in `st["design"]`, found by matching identifiers in `design_md(st["design"])`.
+- **Allowed when** some design name appears in the last stuck reason, the last gate text or the last review problems, and no entry in `st["design_changes"]` has that name.
+- **Params:** `{"name", "old", "new", "why", "code_change": bool}`. `name` must come from `design_names`; `old` and `new` must be non-empty strings.
+- **`apply`:**
+  - replace `old` with `new` in the design text where `name` appears (the matching entry of `st["design"]`);
+  - append `{name, old, new, why, task: tid}` to `st["design_changes"]`;
+  - for every pending task whose steps, consumes or produces mention `name`, add a guidance line: "Design changed: <name>: <old> -> <new> (<why>)";
+  - if `code_change`, insert a repair task as `fix_base` does, with steps that change the code to the design;
+  - re-queue t with `recovery_front`, and release the dependants.
+- **`_plan`** appends "DESIGN CHANGES ALREADY MADE (do not reverse):" followed by one line per change, after the design block.
+
+- [ ] **Step 1: Write the failing tests**, using today's T04 stuck reason ("The design types PlanAssignment.tankId ... as number, but tanks.id in schema.ts is text"):
+  - `test_fix_design_allowed_when_stuck_names_design_name`
+  - `test_fix_design_once_per_name`
+  - `test_fix_design_updates_design_and_pending_guidance`
+  - `test_plan_extra_lists_design_changes`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Recovery: fix_design corrects the shared design once for every task`.
+
+### Task 10: Passed acceptance tests are protected
+
+**Files:**
+- Modify: `proofline/agent_tools.py` (`Toolbox._gate_write`)
+- Test: `tests/test_agent_tools.py` (or the existing Toolbox test file)
+
+**Interfaces:**
+- `_gate_write(path)` refuses a write or edit to a path that is the `test_file` of any task with status in `DONE_STATES`, unless the path is in `self.t.get("may_edit_tests") or []`. The refusal text is: "<path> is the acceptance test of passed task <id>; do not change it. If this task cannot be done without changing it, call stuck and say why."
+- `recovery.apply` for `fix_design` and `replan_later` may set `may_edit_tests` on the tasks it rewrites, listing the test files of passed tasks that use the changed name. (Add this line to recovery.py only if Task 9 is merged; otherwise leave it for Task 9's follow-up.)
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_write_to_passed_acceptance_test_refused`
+  - `test_may_edit_tests_allows_it`
+  - `test_other_existing_tests_unchanged`: the existing rules still apply.
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Guard: a passed task's acceptance test cannot be changed by another task`.
+
+### Task 11: A types-only task gets a red signal from the type check
+
+**Files:**
+- Modify: `proofline/agent_tools.py` (the acceptance-test classification in `Toolbox.run` for the `test` action), `proofline/oneshot.py` (the `already_green` branch)
+- Test: `tests/test_agent_tools.py`, `tests/test_oneshot.py`
+
+**Interfaces:**
+- When the acceptance test passes before any code change and `ctx.tc.get("typecheck")` is set, run `gates.type_errors(ctx)`. If it reports an error in the acceptance test file, treat the run as red (`_mark_red()`), set `self.red_by_types = True`, and add "red by the type check: <first error>" to the observation.
+- When `red_by_types` is set, the gates after the change also require no type error in the test file.
+- `oneshot.py` uses the same classification, so "test passes before the change" is reported only when the type check is also clean.
+
+- [ ] **Step 1: Write the failing tests** (scripted `run_tests` and `type_errors`):
+  - `test_types_only_test_is_red_by_typecheck`
+  - `test_no_typecheck_keeps_old_rule`
+  - `test_oneshot_types_only_not_rejected`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Gates: a types-only acceptance test is red through the type check`.
+
+### Task 12: Phase errors get a decision (module)
+
+**Files:**
+- Modify: `proofline/recovery.py`, `proofline/prompts/recover.md` (a phase section)
+- Test: `tests/test_recovery.py`
+
+**Interfaces:**
+- `PHASE_MENU = ("retry_phase", "repair_task", "continue")`.
+- `phase_allowed(ctx, phase: str, kind: str) -> list[str]`, where `kind` is `model` (invalid output or `LLMError`), `install`, `suite_broken` or `final`:
+  - start from PHASE_MENU, minus `st["phase_recovery_used"][phase]`;
+  - `retry_phase` only for `model`;
+  - `repair_task` only for `install`, `suite_broken` or `final`, and only when time is not short;
+  - `continue` is always allowed unless it is already used.
+- `on_phase_error(ctx, phase, kind, error: str) -> dict` returns `{"choice", "why", "guidance", "fallback"}`:
+  - one `ask_json` call on `plan` (`f"{phase}-recover"`, tries=2);
+  - the fallback is `continue`;
+  - it records to `DECISIONS.md`, emits `phase.decision`, and appends the choice to `st["phase_recovery_used"][phase]`.
+- `repair_task` creates a task with `kind: "repair"` and the steps from the decision, inserted first and marked `recovery_front`. Its acceptance check: install exits 0, or the suite runs at least one test.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_phase_retry_only_for_model_errors`
+  - `test_install_failure_gets_repair_then_continue`
+  - `test_phase_option_used_once`
+  - `test_phase_fallback_is_continue`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Recovery: phase errors get a fenced decision`.
+
+### Task 13: Phase errors get a decision (wiring)
+
+**Files:**
+- Modify: `proofline/orchestrator.py` (`phase_baseline`, `phase_analysis`, `phase_spec`, `phase_plan`, the final gate)
+- Test: `tests/test_recovery.py` or an orchestrator test file
+
+**Interfaces:**
+- `phase_baseline`:
+  - install `code != 0`: call `on_phase_error(ctx, "baseline", "install", out)`;
+  - `suite_broken`: call `on_phase_error(ctx, "baseline", "suite_broken", hints)`;
+  - for `continue`, keep today's limitation text.
+- `phase_analysis`, `phase_spec` and `phase_plan`:
+  - wrap the model call; on `Invalid` or `LLMError` (never `DeadlineHit` or `BudgetExceeded`), call `on_phase_error(ctx, phase, "model", str(e))`;
+  - for `retry_phase`, call again once with the decision's `guidance` added to `extra` (or to the brief for analysis);
+  - for `continue`, re-raise as today.
+- Final gate: when the repair round fails, call `on_phase_error(ctx, "final", "final", regressions)`. For `repair_task`, only when time allows; otherwise roll back as today.
+- With `recovery: off`, none of these calls are made.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_plan_invalid_retries_with_guidance_once`
+  - `test_install_failure_calls_phase_recovery`
+  - `test_recovery_off_no_phase_calls`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the full suite.
+- [ ] **Step 5: Commit** with the message `Recovery: baseline, analysis, spec, plan and final-gate errors go to the recovery agent`.
