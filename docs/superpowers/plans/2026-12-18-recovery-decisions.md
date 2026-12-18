@@ -855,3 +855,31 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the focused tests, then the full suite.
 - [ ] **Step 5: Commit** with the message `Agent: a superseded decision is announced before the next step`.
+
+### Task 32: The full suite runs once per task slot, as configured
+
+Found 2026-12-18 in the self-build: Task 3's first run spent about 80 of 117 minutes on 20 full-suite runs of about 4 minutes each, with `full_suite_every: 3` set.
+
+**Files:**
+- Modify: `proofline/orchestrator.py` (`full_suite_now`, the task loop's checkpoint call), `proofline/agent.py` and `proofline/worker.py` (the full-suite gate sites), `proofline/gates.py` (`record_full_suite_run`)
+- Test: `tests/test_full_suite_policy.py`
+
+**Interfaces:**
+- **The setting is honoured:** when the baseline takes longer than `tasks.full_suite_max_s`, `full_suite_now()` uses `tasks.full_suite_every` from the config. The hard-coded 3 in `orchestrator.py` goes. The default of `full_suite_every` stays 1.
+- **Decided once per task:** the slot is fixed when the task starts, as `t["full_suite_slot"]`. Every gate site reads that, not `full_suite_now()`.
+- **No repeat on the same code:** within a task, a full run is skipped when the working tree is unchanged since the last full run (same `git write-tree` of the index after `git add -A`), and that result is reused.
+- **Already-satisfied tasks:** they count toward `passed_since_cp` but no longer force an unverified checkpoint on their own. The next normal checkpoint covers them.
+- **No test files:** `worker.py` forces a full run for a task without test files only when the task changed files outside `tests/` and docs.
+- **Counted everywhere:** every full run, including checkpoint runs, goes through `record_full_suite_run`, so `full_suite_runs` in the state and the run report show the true count and time.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_full_suite_every_from_config_for_slow_suite`
+  - `test_slot_is_fixed_for_the_whole_task`
+  - `test_unchanged_tree_reuses_last_full_run`
+  - `test_already_satisfied_does_not_force_checkpoint`
+  - `test_no_test_files_and_only_docs_skips_full_run`
+  - `test_checkpoint_run_is_recorded`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Gates: the full suite runs once per configured slot, never twice on the same code`.
