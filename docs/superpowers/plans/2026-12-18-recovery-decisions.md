@@ -397,3 +397,30 @@ The prompt asks for ONLY JSON: `{"choice": "...", "why": "...", "options": [{"op
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the full suite.
 - [ ] **Step 5: Commit** with the message `Recovery: baseline, analysis, spec, plan and final-gate errors go to the recovery agent`.
+
+### Task 14: A design assumption is checked against the real data
+
+The Tankwise run of 2026-12-18 passed 14/14 tasks, yet Generate plan returned an empty plan for every seeded voyage. The analysis phase asked "Can one order be split across several tanks?". The spec and design phases then assumed "each order occupies exactly one tank", but only 5 of 66 planned orders fit in any single tank, and `docs/domain.md` says a bill of lading is "one per order per tank". Every gate passed because the test fixtures used small orders. This is a phase error that no gate reports, so the recovery agent never sees it.
+
+**Files:**
+- Modify: `proofline/recovery.py`, `proofline/orchestrator.py` (after `phase_plan`, and in the final gate)
+- Create: `proofline/prompts/assumption_check.md`
+- Test: `tests/test_recovery.py`
+
+**Interfaces:**
+- `check_assumptions(ctx) -> list[dict]`. For each assumption in `st["assumptions"]` and each design decision that answers an analysis question:
+  - one `ask_json` call on `plan` is given the assumption, the project docs and a repo map, and returns either `{"probe": "<one read-only shell command>"}` or `{"probe": null}`;
+  - the probe runs through `ctx.sh` with a 60 s timeout, and only when it matches the allowlist: `grep`, `rg`, `cat`, `head`, `wc`, `jq`, `psql -c "select …"`, or the toolchain's test runner on a named file;
+  - a second call returns `{"holds": bool, "evidence": "..."}`.
+- An assumption that does not hold goes to `on_phase_error(ctx, "design", "assumption", evidence)`. Its PHASE_MENU gains `revise_design`: the design is changed, as in `fix_design`, every task already planned that used the assumption is rewritten, and any passed task whose behaviour changes is marked `stale`.
+- Final gate: when `report.smoke` is configured (a list of `{cmd, expect}` entries), each smoke command runs once on the seeded app. A failure goes to `on_phase_error(ctx, "final", "smoke", out)`.
+
+- [ ] **Step 1: Write the failing tests**, with a scripted model:
+  - `test_assumption_contradicted_by_probe_goes_to_recovery`: the assumption is "one order per tank" and the probe output shows the order volumes above the tank capacities.
+  - `test_probe_outside_allowlist_not_run`
+  - `test_revise_design_marks_dependent_passed_task_stale`
+  - `test_smoke_failure_calls_phase_recovery`
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement.**
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Recovery: design assumptions are checked against the real data; smoke failures go to the recovery agent`.
