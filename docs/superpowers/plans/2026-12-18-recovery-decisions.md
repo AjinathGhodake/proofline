@@ -887,3 +887,28 @@ Found 2026-12-18 in the self-build: Task 3's first run spent about 80 of 117 min
 - [ ] **Step 3: Implement.**
 - [ ] **Step 4:** Run the focused tests, then the full suite.
 - [ ] **Step 5: Commit** with the message `Gates: the full suite runs once per configured slot, never twice on the same code`.
+
+### Task 33: Fix the retry call and the generated tests that pin wrong behaviour
+
+Found 2026-12-19 in the Task 3 self-build re-run: every remaining Task 3 sub-task was blocked by tests that earlier runs generated, and agents may not edit existing tests.
+
+**Files:**
+- Modify: `proofline/recovery.py` (the `retry` branch of `apply`)
+- Modify (allowed for this task only): `tests/test_recovery_t05_t05_t05.py`, `tests/test_recovery_t05_t05.py`, and the `meaning_changed` assertions in `tests/test_recovery_t04*.py`
+- Test: `tests/test_recovery_signatures.py`
+
+**Interfaces:**
+- **The retry bug:** `recovery.py` calls `orchestrator.requeue_for_retry(st, t, decision['why'])`, but the real function is `requeue_for_retry(t, human=True, guidance=None)`. The retry branch calls it as `requeue_for_retry(t, human=False, guidance=_scrub(ctx, decision['why']))`, like the other branches.
+- **Fakes keep the real signature:** a test that replaces an `orchestrator` function in `recovery` tests uses a fake with the same signature (`inspect.signature` of the real function, or `create_autospec`), so a wrong call fails the test. `test_retry_requeues_at_front_with_why_and_records_it` asserts the call `(t,)` with `human=False` and the scrubbed `guidance`.
+- **Tests follow the spec:** where a named test contradicts the plan, the plan wins.
+  - `meaning_changed` on each requirement is exactly `{old, new, why}` (Task 3).
+  - `more_steps` needs `steps_needed` as an int of at least 1 (Task 1's menu). A decision without it is invalid and leaves the task unchanged; the test that requires it stays.
+- No other existing test may change.
+
+- [ ] **Step 1: Write the failing tests:**
+  - `test_retry_branch_calls_requeue_with_real_signature`
+  - `test_recovery_fakes_match_real_signatures` (every `orchestrator` function a recovery test patches has the real parameters)
+- [ ] **Step 2:** Run them. Expected: FAIL.
+- [ ] **Step 3: Implement** the fix, and change the named tests to match the spec.
+- [ ] **Step 4:** Run the focused tests, then the full suite.
+- [ ] **Step 5: Commit** with the message `Recovery: retry calls requeue_for_retry correctly; test fakes keep real signatures`.
