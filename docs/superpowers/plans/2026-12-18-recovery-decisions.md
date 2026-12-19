@@ -871,6 +871,10 @@ Found 2026-12-18 in the self-build: Task 3's first run spent about 80 of 117 min
 - **Already-satisfied tasks:** they count toward `passed_since_cp` but no longer force an unverified checkpoint on their own. The next normal checkpoint covers them.
 - **No test files:** `worker.py` forces a full run for a task without test files only when the task changed files outside `tests/` and docs.
 - **Counted everywhere:** every full run, including checkpoint runs, goes through `record_full_suite_run`, so `full_suite_runs` in the state and the run report show the true count and time.
+- **Existing callers keep working (found in the self-build runs of 2026-12-19):** many existing tests build a task dict without `full_suite_slot` and a `ctx` whose `full_suite_now` is a lambda (for example `tests/test_agent_loop_t07.py::test_full_suite_check_records_its_duration`). The gate wiring was reverted twice because those tests broke.
+  - A gate site reads the slot through one helper, `full_suite_slot(ctx, t)`. It returns `t["full_suite_slot"]` when the key is present, and `ctx.full_suite_now()` when it is not. No gate site reads the key directly.
+  - The tree-hash reuse treats a git object without `stage_all` or `write_tree` (the test doubles) as "hash unknown": it runs the full suite as before and never raises.
+  - Do not edit existing tests to add the new key or methods. Existing tests must pass unchanged.
 
 - [ ] **Step 1: Write the failing tests:**
   - `test_full_suite_every_from_config_for_slow_suite`
